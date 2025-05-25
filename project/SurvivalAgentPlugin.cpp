@@ -4,6 +4,7 @@
 
 using namespace std;
 
+
 //Called only once, during initialization
 void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& info)
 {
@@ -12,16 +13,17 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	m_pInterface = static_cast<IExamInterface*>(pInterface);
 
 	//Information for the leaderboards!
-	info.BotName = "MinionExam";
-	info.Student_Name = "Firstname_Lastname"; //No special characters allowed. Highscores won't work with special characters.
-	info.Student_Class = "2DAE00";
-	info.LB_Password = "TheChampIsHere123!";//Don't use a real password! This is only to prevent other students from overwriting your highscore!
+	info.BotName = "Wanton";
+	info.Student_Name = "Quentin_Demuynck"; //No special characters allowed. Highscores won't work with special characters.
+	info.Student_Class = "2DAE11";
+	info.LB_Password = "xzyba487!!56t";//Don't use a real password! This is only to prevent other students from overwriting your highscore!
 }
 
 //Called only once
 void SurvivalAgentPlugin::DllInit()
 {
 	//Called when the plugin is loaded
+
 }
 
 //Called only once
@@ -121,7 +123,6 @@ void SurvivalAgentPlugin::Update_Debug(float dt)
 SteeringPlugin_Output SurvivalAgentPlugin::UpdateSteering(float dt)
 {
 	auto steering = SteeringPlugin_Output();
-
 	//Use the Interface (IAssignmentInterface) to 'interface' with the AI_Framework
 	auto agentInfo = m_pInterface->Agent_GetInfo();
 
