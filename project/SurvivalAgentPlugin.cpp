@@ -23,7 +23,7 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 void SurvivalAgentPlugin::DllInit()
 {
 	//Called when the plugin is loaded
-
+	CreateBlackboard();
 }
 
 //Called only once
@@ -230,6 +230,11 @@ void SurvivalAgentPlugin::Render(float dt) const
 {
 	//This Render function should only contain calls to Interface->Draw_... functions
 	m_pInterface->Draw_SolidCircle(m_Target, .7f, { 0,0 }, { 1, 0, 0 });
+}
+
+void SurvivalAgentPlugin::CreateBlackboard()
+{//Create a new Blackboard
+	m_Blackboard = new Elite::Blackboard();
 }
 
 
