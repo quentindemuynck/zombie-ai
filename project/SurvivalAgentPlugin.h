@@ -50,6 +50,9 @@ private:
 	SteeringPlugin_Output* m_SteeringOutput = nullptr;
 	float* m_pDeltaTime = nullptr; //Used to pass the delta time to the behavior tree
 	float* m_pScanTimer = nullptr;
+	std::vector<std::pair<float, HouseInfo>>* m_pLootedHousesTimers;
+	HouseInfo* m_pNearestHouse;
+	std::vector<HouseInfo>* m_pFoundHouses;
 };
 
 //ENTRY

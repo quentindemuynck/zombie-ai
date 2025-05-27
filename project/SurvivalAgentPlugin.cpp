@@ -14,6 +14,7 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	m_SteeringOutput = new SteeringPlugin_Output();
 	m_pDeltaTime = new float(0.f); //Initialize the delta time pointer
 	m_pScanTimer = new float(0.f); //Initialize the scan timer pointer
+	m_pLootedHousesTimers = new std::vector<std::pair<float, HouseInfo>>();
 	CreateBlackboard();
 
 	auto* explore = new Elite::BehaviorAction(BT_Actions::Explore);
@@ -58,6 +59,7 @@ void SurvivalAgentPlugin::DllShutdown()
 	SAFE_DELETE(m_SteeringOutput);
 	SAFE_DELETE(m_pDeltaTime);
 	SAFE_DELETE(m_pScanTimer);
+	SAFE_DELETE(m_pLootedHousesTimers);
 }
 
 //Called only once, during initialization. Only works in DEBUG Mode
@@ -153,6 +155,11 @@ SteeringPlugin_Output SurvivalAgentPlugin::UpdateSteering(float dt)
 	*m_SteeringOutput = SteeringPlugin_Output();
 	*m_pDeltaTime = dt;
 	*m_pScanTimer += dt; //Update the scan timer
+	for (auto& houseTimer : *m_pLootedHousesTimers)
+	{
+		houseTimer.first += dt; //Update the looted house timers
+	}
+
 	//Use the Interface (IAssignmentInterface) to 'interface' with the AI_Framework
 	auto agentInfo = m_pInterface->Agent_GetInfo();
 
@@ -271,6 +278,7 @@ void SurvivalAgentPlugin::CreateBlackboard()
 	m_Blackboard->AddData("SteeringOutput", m_SteeringOutput);
 	m_Blackboard->AddData("DeltaTime", m_pDeltaTime);
 	m_Blackboard->AddData("ScanTimer", m_pScanTimer);
+	m_Blackboard->AddData("LootedHousesTimers", m_pLootedHousesTimers);
 }
 
 

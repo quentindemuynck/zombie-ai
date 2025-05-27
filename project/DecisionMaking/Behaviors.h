@@ -62,7 +62,6 @@ namespace BT_Actions
 		assert(pSteeringOutput && "SteeringOutput not set in blackboard");
 		assert(pDeltaTime && "DeltaTime not set in blackboard");
 		assert(pScanTimer && "ScanTimer not set in blackboard");
-		std::cout << "Scanning around..." << std::endl;
 
 
 		timeScanning += *pDeltaTime;
@@ -78,6 +77,50 @@ namespace BT_Actions
 		}
 		return Elite::BehaviorState::Success; // Always succes
 
+	}
+
+	Elite::BehaviorState FindNearestHouse(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		std::vector<std::pair<float, HouseInfo>>* pLootedHousesTimers{ nullptr };
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("LootedHousesTimers", pLootedHousesTimers);
+
+		assert(pInterface && "Interface not set in blackboard");
+		assert(pLootedHousesTimers && "LootedHousesTimers not set in blackboard");
+
+
+		auto houses = pInterface->GetHousesInFOV();
+
+		if (houses.empty())
+		{
+			std::cout << "No houses found in FOV." << std::endl;
+			return Elite::BehaviorState::Failure; // No houses found
+		}
+
+		HouseInfo nearestHouse;
+		float distance = FLT_MAX;
+		for (const auto& house : houses)
+		{
+			float lootedHouseTimer = FLT_MAX;
+			for (const auto& lootedHouse : *pLootedHousesTimers)
+			{
+				if (lootedHouse.second.Center == house.Center)
+				{
+					lootedHouseTimer = lootedHouse.first; // Get the timer for the looted house
+					break;
+				}
+			}
+			float currentDistance = Elite::DistanceSquared(pInterface->Agent_GetInfo().Position, house.Center);
+			if (currentDistance < distance && lootedHouseTimer >= 30.f)
+			{
+				distance = currentDistance;
+				nearestHouse = house;
+			}
+		}
+		std::cout << "Nearest house found at: " << nearestHouse.Center.x << ", " << nearestHouse.Center.y << std::endl;
+		return Elite::BehaviorState::Success; // Always success, as we found a house
 	}
 }
 
@@ -106,7 +149,12 @@ namespace BT_Conditions
 
 	bool IsHealthLow(Elite::Blackboard* const pBlackboard)
 	{
-		return false;
+		IExamInterface* pInterface{ nullptr };
+
+		pBlackboard->GetData("Interface", pInterface);
+		assert(pInterface && "Interface not set in blackboard");
+
+		return pInterface->Agent_GetInfo().Health <= 3.0f;
 	}
 
 	bool ScanTimerOver(Elite::Blackboard* const pBlackboard)
