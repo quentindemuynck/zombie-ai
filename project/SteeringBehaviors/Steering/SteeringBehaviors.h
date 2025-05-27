@@ -146,16 +146,16 @@ protected:
 class Wander : public ISteeringBehavior
 {
 public:
-	Wander() = default;
+	Wander();
 	virtual ~Wander() = default;
 
-	//Face Behaviour
 	SteeringPlugin_Output CalculateSteering(float deltaT, Elite::Blackboard* blackboard) override;
 
 protected:
-	float m_WanderRadius{ 5.f };
-	float m_WanderAngle{ 0.f };
-
+	float m_WanderRadius;
+	float m_WanderDistance;
+	float m_WanderJitter;
+	float m_WanderAngle;
 };
 
 

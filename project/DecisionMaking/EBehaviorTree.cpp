@@ -1,6 +1,6 @@
 //=== General Includes ===
-#include "stdafx.h"
-#include "EBehaviorTree.h"
+#include "../stdafx.h"
+#include"EBehaviorTree.h"
 using namespace Elite;
 
 //-----------------------------------------------------------------

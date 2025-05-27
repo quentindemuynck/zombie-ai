@@ -161,39 +161,60 @@ SteeringPlugin_Output Evade::CalculateSteering(float deltaT, Elite::Blackboard* 
 	return steering;
 }
 
+
+Wander::Wander()
+	: m_WanderRadius{ 5.f }
+	, m_WanderDistance{ 2.f }
+	, m_WanderJitter{ 0.2f }
+	// seed the initial offset so you don't always start pointing east
+	, m_WanderAngle{ Elite::randomFloat() * 2.f * b2_pi }
+{
+}
+
 SteeringPlugin_Output Wander::CalculateSteering(float deltaT, Elite::Blackboard* blackboard)
 {
-	SteeringPlugin_Output steering = {};
+	SteeringPlugin_Output steering{};
 
-	IExamInterface* interface{ nullptr };
+	// 1) Grab the interface
+	IExamInterface* interface = nullptr;
 	blackboard->GetData("Interface", interface);
-
 	assert(interface && "Interface not found in blackboard.");
 
-	const float maxSpeed = interface->Agent_GetInfo().MaxLinearSpeed;
-	const float wanderDistance = 2.f;
-	const float wanderJitter = 0.2f;
+	// 2) Get agent data
+	const AgentInfo& info = interface->Agent_GetInfo();
+	const float maxSpeed = info.MaxLinearSpeed;
+	Elite::Vector2 velocity = info.LinearVelocity;
 
-	// Calculate the circle center
-	Elite::Vector2 circleCenter = interface->Agent_GetInfo().LinearVelocity.GetNormalized() * wanderDistance;
+	// 3) Determine heading angle (fallback to wanderAngle if standing still)
+	float headingAngle;
+	if (velocity.MagnitudeSquared() > 1e-6f)
+	{
+		headingAngle = std::atan2(velocity.y, velocity.x);
+	}
+	else
+	{
+		headingAngle = m_WanderAngle;
+	}
 
-	// Calculate the displacement force
-	Elite::Vector2 displacement = { 1, -1 };
-	displacement *= m_WanderRadius;
+	// 4) Compute circle?center in front of agent (world space)
+	Elite::Vector2 forward{ std::cos(headingAngle), std::sin(headingAngle) };
+	Elite::Vector2 circleCenter = forward * m_WanderDistance;
 
-	// Randomly change the vector direction
-	float randomAngle = (Elite::randomFloat() - 0.5f) / wanderJitter;
-	m_WanderAngle += randomAngle;
+	// 5) Jitter the wander angle by a small amount
+	float randomDelta = (Elite::randomFloat() - 0.5f) * m_WanderJitter;
+	m_WanderAngle += randomDelta;
 
-	// Create the wander force
-	displacement.x = cos(m_WanderAngle) * m_WanderRadius;
-	displacement.y = sin(m_WanderAngle) * m_WanderRadius;
+	// 6) Pick a point on the circle (world space)
+	float worldWanderAngle = headingAngle + m_WanderAngle;
+	Elite::Vector2 displacement{
+		std::cos(worldWanderAngle) * m_WanderRadius,
+		std::sin(worldWanderAngle) * m_WanderRadius
+	};
 
-	// Combine the circle center and displacement to get the wander force
+	// 7) Combine to get final wander force
 	Elite::Vector2 wanderForce = circleCenter + displacement;
 
-	// Set the linear velocity towards the wander force
+	// 8) Produce a desired velocity toward that force
 	steering.LinearVelocity = wanderForce.GetNormalized() * maxSpeed;
-
 	return steering;
 }

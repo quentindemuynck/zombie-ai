@@ -28,6 +28,6 @@ namespace Elite
 
 /* --- Decision Making Structures --- */
 //FSM & BT
-#include "EliteAI/EliteDecisionMaking/EliteBehaviorTree/EBehaviorTree.h"
+#include "EBehaviorTree.h"
 
 #endif

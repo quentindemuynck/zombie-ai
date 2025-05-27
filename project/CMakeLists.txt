@@ -5,6 +5,9 @@ add_library(Exam_Plugin SHARED
     stdafx.cpp
     SurvivalAgentPlugin.cpp 
 
+	#DecisionMaking
+	DecisionMaking/EBehaviorTree.cpp
+
     # SteeringBehaviors
     SteeringBehaviors/CombinedSteering/CombinedSteeringBehaviors.cpp
     SteeringBehaviors/Steering/SteeringBehaviors.cpp

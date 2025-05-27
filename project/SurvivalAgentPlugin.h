@@ -2,7 +2,8 @@
 #include "IExamPlugin.h"
 #include "Exam_HelperStructs.h"
 #include "EliteAi/EliteData/EBlackboard.h"
-#include "EliteAi/EliteDecisionMaking/EliteBehaviorTree/EBehaviorTree.h"
+#include "DecisionMaking/EBehaviorTree.h"
+#include "DecisionMaking/Behaviors.h"
 
 class IBaseInterface;
 class IExamInterface;
@@ -40,8 +41,14 @@ private:
 	float m_AngSpeed = 0.f; //Demo purpose
 
 	UINT m_InventorySlot = 0;
+
 	Elite::Blackboard* m_Blackboard; 
-	Elite::BehaviorTree* m_pBehaviorTree = nullptr; 
+	Elite::BehaviorTree* m_pBehaviorTree = nullptr;
+
+
+	//Blackboard adds
+	SteeringPlugin_Output* m_SteeringOutput = nullptr;
+	float* m_pDeltaTime = nullptr; //Used to pass the delta time to the behavior tree
 };
 
 //ENTRY

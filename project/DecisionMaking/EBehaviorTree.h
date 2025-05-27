@@ -8,8 +8,8 @@
 #define ELITE_BEHAVIOR_TREE
 
 //--- Includes ---
-#include "EliteAI/EliteData/EBlackboard.h"
-#include "EliteAi/EliteDecisionMaking/EDecisionMaking.h"
+#include "../inc/EliteAI/EliteData/EBlackboard.h"
+#include "EDecisionMaking.h"
 
 namespace Elite
 {

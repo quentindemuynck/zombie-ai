@@ -11,6 +11,18 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	//Retrieving the interface
 	//This interface gives you access to certain actions the AI_Framework can perform for you
 	m_pInterface = static_cast<IExamInterface*>(pInterface);
+	m_SteeringOutput = new SteeringPlugin_Output();
+	m_pDeltaTime = new float(0.f); //Initialize the delta time pointer
+	CreateBlackboard();
+
+	auto* explore = new Elite::BehaviorAction(BT_Actions::Explore);
+
+	//ROOT
+	auto* survival = new Elite::BehaviorSelector({
+		explore
+		});
+
+	m_pBehaviorTree = new Elite::BehaviorTree(m_Blackboard, survival);
 
 	//Information for the leaderboards!
 	info.BotName = "Wanton";
@@ -23,8 +35,7 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 void SurvivalAgentPlugin::DllInit()
 {
 	//Called when the plugin is loaded
-	CreateBlackboard();
-	//m_pBehaviorTree = new Elite::BehaviorTree(m_Blackboard);
+
 }
 
 //Called only once
@@ -33,6 +44,7 @@ void SurvivalAgentPlugin::DllShutdown()
 	//Called when the plugin gets unloaded
 	SAFE_DELETE(m_pBehaviorTree);
 	SAFE_DELETE(m_Blackboard);
+	SAFE_DELETE(m_SteeringOutput);
 }
 
 //Called only once, during initialization. Only works in DEBUG Mode
@@ -125,7 +137,8 @@ void SurvivalAgentPlugin::Update_Debug(float dt)
 //This function calculates the new SteeringOutput, called once per frame
 SteeringPlugin_Output SurvivalAgentPlugin::UpdateSteering(float dt)
 {
-	auto steering = SteeringPlugin_Output();
+	*m_SteeringOutput = SteeringPlugin_Output();
+	*m_pDeltaTime = dt;
 	//Use the Interface (IAssignmentInterface) to 'interface' with the AI_Framework
 	auto agentInfo = m_pInterface->Agent_GetInfo();
 
@@ -202,19 +215,19 @@ SteeringPlugin_Output SurvivalAgentPlugin::UpdateSteering(float dt)
 	}
 
 	//Simple Seek Behaviour (towards Target)
-	steering.LinearVelocity = nextTargetPos - agentInfo.Position; //Desired Velocity
-	steering.LinearVelocity.Normalize(); //Normalize Desired Velocity
-	steering.LinearVelocity *= agentInfo.MaxLinearSpeed; //Rescale to Max Speed
+	m_SteeringOutput->LinearVelocity = nextTargetPos - agentInfo.Position; //Desired Velocity
+	m_SteeringOutput->LinearVelocity.Normalize(); //Normalize Desired Velocity
+	m_SteeringOutput->LinearVelocity *= agentInfo.MaxLinearSpeed; //Rescale to Max Speed
 
 	if (Distance(nextTargetPos, agentInfo.Position) < 2.f)
 	{
-		steering.LinearVelocity = Elite::ZeroVector2;
+		m_SteeringOutput->LinearVelocity = Elite::ZeroVector2;
 	}
 
 	//steering.AngularVelocity = m_AngSpeed; //Rotate your character to inspect the world while walking
 
-	steering.AutoOrient = true; //Setting AutoOrient to true overrides the AngularVelocity
-	steering.RunMode = m_CanRun; //If RunMode is True > MaxLinearSpeed is increased for a limited time (until your stamina runs out)
+	m_SteeringOutput->AutoOrient = true; //Setting AutoOrient to true overrides the AngularVelocity
+	m_SteeringOutput->RunMode = m_CanRun; //If RunMode is True > MaxLinearSpeed is increased for a limited time (until your stamina runs out)
 
 	//SteeringPlugin_Output is works the exact same way a SteeringBehaviour output
 
@@ -225,7 +238,9 @@ SteeringPlugin_Output SurvivalAgentPlugin::UpdateSteering(float dt)
 	m_RemoveItem = false;
 	m_DestroyItemsInFOV = false;
 
-	return steering;
+	m_pBehaviorTree->Update(dt); //Update the Behavior Tree
+
+	return *m_SteeringOutput;
 }
 
 //This function should only be used for rendering debug elements
@@ -239,6 +254,8 @@ void SurvivalAgentPlugin::CreateBlackboard()
 {//Create a new Blackboard
 	m_Blackboard = new Elite::Blackboard();
 	m_Blackboard->AddData("Interface", m_pInterface);
+	m_Blackboard->AddData("SteeringOutput", m_SteeringOutput);
+	m_Blackboard->AddData("DeltaTime", m_pDeltaTime);
 }
 
 
