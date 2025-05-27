@@ -24,12 +24,15 @@ void SurvivalAgentPlugin::DllInit()
 {
 	//Called when the plugin is loaded
 	CreateBlackboard();
+	//m_pBehaviorTree = new Elite::BehaviorTree(m_Blackboard);
 }
 
 //Called only once
 void SurvivalAgentPlugin::DllShutdown()
 {
 	//Called when the plugin gets unloaded
+	SAFE_DELETE(m_pBehaviorTree);
+	SAFE_DELETE(m_Blackboard);
 }
 
 //Called only once, during initialization. Only works in DEBUG Mode
@@ -235,6 +238,7 @@ void SurvivalAgentPlugin::Render(float dt) const
 void SurvivalAgentPlugin::CreateBlackboard()
 {//Create a new Blackboard
 	m_Blackboard = new Elite::Blackboard();
+	m_Blackboard->AddData("Interface", m_pInterface);
 }
 
 

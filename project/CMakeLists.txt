@@ -2,8 +2,14 @@
 
 # ADD NEW .cpp FILES HERE
 add_library(Exam_Plugin SHARED
-	"stdafx.cpp"
-	"SurvivalAgentPlugin.cpp")
+    stdafx.cpp
+    SurvivalAgentPlugin.cpp 
+
+    # SteeringBehaviors
+    SteeringBehaviors/CombinedSteering/CombinedSteeringBehaviors.cpp
+    SteeringBehaviors/Steering/SteeringBehaviors.cpp
+    SteeringBehaviors/SteeringHelpers.h
+)
 
 target_link_libraries(Exam_Plugin PUBLIC ${EXAM_LIB_DEBUG})
 target_include_directories(Exam_Plugin PUBLIC ${EXAM_INCLUDE_DIR})

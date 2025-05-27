@@ -2,6 +2,7 @@
 #include "IExamPlugin.h"
 #include "Exam_HelperStructs.h"
 #include "EliteAi/EliteData/EBlackboard.h"
+#include "EliteAi/EliteDecisionMaking/EliteBehaviorTree/EBehaviorTree.h"
 
 class IBaseInterface;
 class IExamInterface;
@@ -39,7 +40,8 @@ private:
 	float m_AngSpeed = 0.f; //Demo purpose
 
 	UINT m_InventorySlot = 0;
-	Elite::Blackboard* m_Blackboard; //Used to store data for the AI
+	Elite::Blackboard* m_Blackboard; 
+	Elite::BehaviorTree* m_pBehaviorTree = nullptr; 
 };
 
 //ENTRY

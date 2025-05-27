@@ -24,11 +24,10 @@ namespace Elite
 
 /* --- Data --- */
 //Blackboard
-#include "framework/EliteAI/EliteData/EBlackboard.h"
+#include "EliteAI/EliteData/EBlackboard.h"
 
 /* --- Decision Making Structures --- */
 //FSM & BT
-#include "framework/EliteAI/EliteDecisionMaking/EliteFiniteStateMachine/EFiniteStateMachine.h"
-#include "framework/EliteAI/EliteDecisionMaking/EliteBehaviorTree/EBehaviorTree.h"
+#include "EliteAI/EliteDecisionMaking/EliteBehaviorTree/EBehaviorTree.h"
 
 #endif
