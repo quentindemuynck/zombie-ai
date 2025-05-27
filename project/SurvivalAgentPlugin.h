@@ -53,6 +53,9 @@ private:
 	std::vector<std::pair<float, HouseInfo>>* m_pLootedHousesTimers;
 	HouseInfo* m_pNearestHouse;
 	std::vector<HouseInfo>* m_pFoundHouses;
+	std::vector<ItemInfo>* m_pItemsInFoundHouse; // Used to store items in FOV for demo purposes
+	bool* m_pIsLooting = nullptr;
+	std::queue<Elite::Vector2>* m_SearchWaypoints; // Used for searching houses
 };
 
 //ENTRY

@@ -17,6 +17,10 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	m_pLootedHousesTimers = new std::vector<std::pair<float, HouseInfo>>();
 	m_pNearestHouse = new HouseInfo();
 	m_pFoundHouses = new std::vector<HouseInfo>();
+	m_pIsLooting = new bool(false); // Initialize the looting state
+	m_SearchWaypoints = new std::queue<Elite::Vector2>();
+	m_pItemsInFoundHouse = new std::vector<ItemInfo>();
+
 	CreateBlackboard();
 
 	auto* explore = new Elite::BehaviorAction(BT_Actions::Explore);
@@ -33,7 +37,8 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 
 	auto* houseSearch = new Elite::BehaviorSequence({
 		new Elite::BehaviorAction(BT_Actions::FindNearestHouse),
-		new Elite::BehaviorAction(BT_Actions::MoveToNearestHouse)
+		new Elite::BehaviorAction(BT_Actions::MoveToNearestHouse),
+		new Elite::BehaviorAction(BT_Actions::SearchHouse)
 		});
 
 	//ROOT
@@ -70,6 +75,9 @@ void SurvivalAgentPlugin::DllShutdown()
 	SAFE_DELETE(m_pLootedHousesTimers);
 	SAFE_DELETE(m_pNearestHouse);
 	SAFE_DELETE(m_pFoundHouses);
+	SAFE_DELETE(m_pIsLooting);
+	SAFE_DELETE(m_SearchWaypoints);
+	SAFE_DELETE(m_pItemsInFoundHouse);
 }
 
 //Called only once, during initialization. Only works in DEBUG Mode
@@ -279,6 +287,14 @@ void SurvivalAgentPlugin::Render(float dt) const
 {
 	//This Render function should only contain calls to Interface->Draw_... functions
 	m_pInterface->Draw_SolidCircle(m_Target, .7f, { 0,0 }, { 1, 0, 0 });
+
+	auto copy = *m_SearchWaypoints;
+	while (!copy.empty())
+	{
+		const Elite::Vector2& waypoint = copy.front();
+		m_pInterface->Draw_SolidCircle(waypoint, .2f, { 0,0 }, { 1,0,0 });
+		copy.pop();
+	}
 }
 
 void SurvivalAgentPlugin::CreateBlackboard()
@@ -291,6 +307,9 @@ void SurvivalAgentPlugin::CreateBlackboard()
 	m_Blackboard->AddData("LootedHousesTimers", m_pLootedHousesTimers);
 	m_Blackboard->AddData("NearestHouse", m_pNearestHouse);
 	m_Blackboard->AddData("FoundHouses", m_pFoundHouses);
+	m_Blackboard->AddData("IsLooting", m_pIsLooting);
+	m_Blackboard->AddData("SearchWaypoints", m_SearchWaypoints);
+	m_Blackboard->AddData("ItemsInFoundHouse", m_pItemsInFoundHouse);
 }
 
 
