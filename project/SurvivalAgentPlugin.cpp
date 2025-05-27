@@ -38,7 +38,8 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	auto* houseSearch = new Elite::BehaviorSequence({
 		new Elite::BehaviorAction(BT_Actions::FindNearestHouse),
 		new Elite::BehaviorAction(BT_Actions::MoveToNearestHouse),
-		new Elite::BehaviorAction(BT_Actions::SearchHouse)
+		new Elite::BehaviorAction(BT_Actions::SearchHouse),
+		new Elite::BehaviorAction(BT_Actions::ExitHouse)
 		});
 
 	//ROOT

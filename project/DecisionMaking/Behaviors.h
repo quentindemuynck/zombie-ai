@@ -23,6 +23,142 @@
 //-----------------------------------------------------------------
 // BT TODO:
 
+bool ShouldPickUp(const ItemInfo& newItem, IExamInterface* pInterface)
+{
+
+	if (newItem.Type == eItemType::GARBAGE)
+		return false;
+
+	const UINT cap = pInterface->Inventory_GetCapacity();
+
+	for (UINT i = 0; i < cap; ++i) {
+		ItemInfo tmp;
+		if (!pInterface->Inventory_GetItem(i, tmp))
+			return true;
+	}
+
+	std::vector<ItemInfo> sameType;
+	sameType.reserve(cap);
+	for (UINT i = 0; i < cap; ++i) {
+		ItemInfo tmp;
+		pInterface->Inventory_GetItem(i, tmp);
+		if (tmp.Type == newItem.Type)
+			sameType.push_back(tmp);
+	}
+
+	if (!sameType.empty()) {
+		auto worstIt = std::min_element(
+			sameType.begin(), sameType.end(),
+			[](auto& a, auto& b) { return a.Value < b.Value; });
+		return (newItem.Value > worstIt->Value);
+	}
+
+	return true;
+}
+
+
+// Would be stupid to throw away items if they could still be used
+void HandleDropOrUse(IExamInterface* pInterface, UINT slot, eItemType type)
+{
+	switch (type)
+	{
+	case eItemType::PISTOL:
+	case eItemType::SHOTGUN:
+		pInterface->Inventory_RemoveItem(slot);
+		break;
+
+	case eItemType::MEDKIT:
+	case eItemType::FOOD:
+		pInterface->Inventory_UseItem(slot);
+		break;
+
+	default:
+		// garbage or any other
+		pInterface->Inventory_RemoveItem(slot);
+		break;
+	}
+}
+
+//Helper function to cerrectly pickup items
+void SmartPickup(const ItemInfo& newItem, IExamInterface* pInterface)
+{
+	const UINT cap = pInterface->Inventory_GetCapacity();
+
+	// If there is a free slot always take it (Why not)
+	for (UINT i = 0; i < cap; ++i)
+	{
+		ItemInfo tmp;
+		if (!pInterface->Inventory_GetItem(i, tmp))  // slot i is empty
+		{
+			pInterface->Inventory_AddItem(i, newItem);
+			return;
+		}
+	}
+
+	//Inventory is full, we need to evict something
+	struct SlotInfo { UINT slot; ItemInfo info; }; // Makes life easier for me ugh
+
+	std::vector<SlotInfo> allSlots;
+	allSlots.reserve(cap);
+
+	for (UINT i = 0; i < cap; ++i)
+	{
+		ItemInfo tmp;
+		pInterface->Inventory_GetItem(i, tmp);
+		allSlots.push_back({ i, tmp });
+	}
+
+	// Look if there are items of the same type to replace
+	std::vector<SlotInfo> sameType;
+	for (auto& s : allSlots)
+		if (s.info.Type == newItem.Type)
+			sameType.push_back(s);
+
+	if (!sameType.empty())
+	{
+		// lambda function to find the lowest value
+		auto worstIt = std::min_element(
+			sameType.begin(), sameType.end(),
+			[](auto& a, auto& b) { return a.info.Value < b.info.Value; });
+
+		UINT victimSlot = worstIt->slot;
+		int  victimValue = worstIt->info.Value;
+		eItemType victimType = worstIt->info.Type;
+
+		//Is the new item better than the worst of the same type?
+		if (newItem.Value > victimValue)
+		{
+			HandleDropOrUse(pInterface, victimSlot, victimType);
+			pInterface->Inventory_AddItem(victimSlot, newItem);
+		}
+		return;
+	}
+
+	// Get rid of the most used item
+
+	std::map<eItemType, std::vector<SlotInfo>> groups;
+	for (auto& s : allSlots)
+		groups[s.info.Type].push_back(s);
+
+	//Lambda that goes over the most common inv item
+	auto bigIt = std::max_element(
+		groups.begin(), groups.end(),
+		[](auto& a, auto& b) { return a.second.size() < b.second.size(); });
+
+	auto& victims = bigIt->second;
+
+	auto victimIt = std::min_element(
+		victims.begin(), victims.end(),
+		[](auto& a, auto& b) { return a.info.Value < b.info.Value; });
+
+	UINT victimSlot = victimIt->slot;
+	eItemType victimType = victimIt->info.Type;
+
+
+	HandleDropOrUse(pInterface, victimSlot, victimType);
+	pInterface->Inventory_AddItem(victimSlot, newItem);
+}
+
 namespace BT_Actions 
 {
 
@@ -39,6 +175,17 @@ namespace BT_Actions
 		assert(pInterface && "Interface not set in blackboard");
 		assert(pSteeringOutput && "SteeringOutput not set in blackboard");
 		assert(pDeltaTime && "DeltaTime not set in blackboard");
+
+		//Only for the debug version
+		for (auto item : pInterface->GetItemsInFOV())
+		{
+			ItemInfo iteminf;
+			if (pInterface->GrabNearestItem(iteminf))
+			{
+				SmartPickup(iteminf, pInterface);
+			}
+		}
+
 
 		Wander* pWander = new Wander();
 		*pSteeringOutput = pWander->CalculateSteering(*pDeltaTime, pBlackboard);
@@ -99,6 +246,10 @@ namespace BT_Actions
 		assert(pNearestHouse && "NearestHouse not set in blackboard");
 		assert(pFoundHouses && "FoundHouses not set in blackboard");
 
+		if (pInterface->FOV_GetStats().NumHouses == 0)
+		{
+			return Elite::BehaviorState::Failure; // No houses in FOV
+		}
 
 		auto houses = pInterface->GetHousesInFOV();
 
@@ -136,7 +287,7 @@ namespace BT_Actions
 				}
 			}
 			float currentDistance = Elite::DistanceSquared(pInterface->Agent_GetInfo().Position, house.Center);
-			if (currentDistance < distance && lootedHouseTimer >= 30.f)
+			if (currentDistance < distance && lootedHouseTimer >= 200.f)
 			{
 				distance = currentDistance;
 				nearestHouse = house;
@@ -184,14 +335,12 @@ namespace BT_Actions
 		}
 		if (pNearestHouse->Center == Elite::ZeroVector2)
 		{
-			std::cout << "No nearest house found." << std::endl;
 			return Elite::BehaviorState::Failure; // No nearest house found
 		}
 
 		if (Elite::DistanceSquared(pInterface->Agent_GetInfo().Position, pNearestHouse->Center) < 1.f || *pIsLooting)
 		{
 			std::cout << "Reached nearest house at: " << pNearestHouse->Center.x << ", " << pNearestHouse->Center.y << std::endl;
-			*pIsLooting = true; // Set looting state to true
 			return Elite::BehaviorState::Success; // Already at the nearest house
 		}
 
@@ -221,7 +370,7 @@ namespace BT_Actions
 	}
 
 
-	static std::queue<Elite::Vector2> GenerateSearchWaypoints(const HouseInfo& house, float spacing = 10.f)
+	static std::queue<Elite::Vector2> GenerateSearchWaypoints(const HouseInfo& house, float spacing = 12.f)
 	{
 		std::queue<Elite::Vector2> waypoints;
 		const Elite::Vector2& c = house.Center;
@@ -271,117 +420,7 @@ namespace BT_Actions
 
 
 
-	// Would be stupid to throw away items if they could still be used
-	void HandleDropOrUse(IExamInterface* pInterface, UINT slot, eItemType type)
-	{
-		switch (type)
-		{
-		case eItemType::PISTOL:
-		case eItemType::SHOTGUN:
-			pInterface->Inventory_RemoveItem(slot);
-			break;
-
-		case eItemType::MEDKIT:
-		case eItemType::FOOD:
-			pInterface->Inventory_UseItem(slot);
-			break;
-
-		default:
-			// garbage or any other
-			pInterface->Inventory_RemoveItem(slot);
-			break;
-		}
-	}
-
-	//Helper function to cerrectly pickup items
-	void SmartPickup(const ItemInfo& newItem, IExamInterface* pInterface)
-	{
-		const UINT cap = pInterface->Inventory_GetCapacity();
-
-		if (newItem.Type == eItemType::GARBAGE)
-		{
-			pInterface->DestroyItem(newItem);
-			return; // no need to pick up garbage
-		}
-
-		// If there is a free slot always take it (Why not)
-		for (UINT i = 0; i < cap; ++i)
-		{
-			ItemInfo tmp;
-			if (!pInterface->Inventory_GetItem(i, tmp))  // slot i is empty
-			{
-				pInterface->Inventory_AddItem(i, newItem);
-				return;
-			}
-		}
-
-		//Inventory is full, we need to evict something
-		struct SlotInfo { UINT slot; ItemInfo info; }; // Makes life easier for me ugh
-
-		std::vector<SlotInfo> allSlots;
-		allSlots.reserve(cap);
-
-		for (UINT i = 0; i < cap; ++i)
-		{
-			ItemInfo tmp;
-			pInterface->Inventory_GetItem(i, tmp);
-			allSlots.push_back({ i, tmp });
-		}
-
-		// Look if there are items of the same type to replace
-		std::vector<SlotInfo> sameType;
-		for (auto& s : allSlots)
-			if (s.info.Type == newItem.Type)
-				sameType.push_back(s);
-
-		if (!sameType.empty())
-		{
-			// lambda function to find the lowest value
-			auto worstIt = std::min_element(
-				sameType.begin(), sameType.end(),
-				[](auto& a, auto& b) { return a.info.Value < b.info.Value; });
-
-			UINT victimSlot = worstIt->slot;
-			int  victimValue = worstIt->info.Value;
-			eItemType victimType = worstIt->info.Type;
-
-			//Is the new item better than the worst of the same type?
-			if (newItem.Value > victimValue)
-			{
-				HandleDropOrUse(pInterface, victimSlot, victimType);
-				pInterface->Inventory_AddItem(victimSlot, newItem);
-			}
-			else
-			{
-				pInterface->DestroyItem(newItem);
-			}
-			return;
-		}
-
-		// Get rid of the most used item
-
-		std::map<eItemType, std::vector<SlotInfo>> groups;
-		for (auto& s : allSlots)
-			groups[s.info.Type].push_back(s);
-
-		//Lambda that goes over the most common inv item
-		auto bigIt = std::max_element(
-			groups.begin(), groups.end(),
-			[](auto& a, auto& b) { return a.second.size() < b.second.size(); });
-
-		auto& victims = bigIt->second;
-
-		auto victimIt = std::min_element(
-			victims.begin(), victims.end(),
-			[](auto& a, auto& b) { return a.info.Value < b.info.Value; });
-
-		UINT victimSlot = victimIt->slot;
-		eItemType victimType = victimIt->info.Type;
-
-
-		HandleDropOrUse(pInterface, victimSlot, victimType);
-		pInterface->Inventory_AddItem(victimSlot, newItem);
-	}
+	
 
 	Elite::BehaviorState SearchHouse(Elite::Blackboard* const pBlackboard)
 	{
@@ -416,10 +455,12 @@ namespace BT_Actions
 		float fovRange = pInterface->Agent_GetInfo().FOV_Range;
 
 		// Initialize search points when first entering house
-		if (pSearchPoints->empty())
+		if (pSearchPoints->empty() && !*pIsLooting)
 		{
 			*pSearchPoints = GenerateSearchWaypoints(*pNearestHouse);
 		}
+
+		*pIsLooting = true; // Set looting state to true
 
 		auto items = pInterface->GetItemsInFOV();
 
@@ -462,21 +503,26 @@ namespace BT_Actions
 			if (bestDist < pInterface->Agent_GetInfo().GrabRange)
 			{
 				ItemInfo grabbedItem;
-				if (pInterface->GrabNearestItem(grabbedItem))
+				if (!ShouldPickUp(bestItem, pInterface))
+				{
+					std::cout << "Item not worth picking up: " << static_cast<int>(bestItem.Type) << " at: " << bestItem.Location.x << ", " << bestItem.Location.y << std::endl;
+					pInterface->DestroyItem(bestItem);
+				}
+				else if (pInterface->GrabNearestItem(grabbedItem))
 				{
 					std::cout << "Grabbed item: " << static_cast<int>(bestItem.Type) << " at: " << bestItem.Location.x << ", " << bestItem.Location.y << std::endl;
 					SmartPickup(grabbedItem, pInterface); // Smart pickup function to handle item management
-
-					itemsInHouse->erase(
-						std::remove_if(itemsInHouse->begin(), itemsInHouse->end(),
-							[&](const ItemInfo& inHouse) 
-							{
-								return inHouse.Location.x == bestItem.Location.x
-									&& inHouse.Location.y == bestItem.Location.y;
-							}),
-						itemsInHouse->end()
-					); // Remove item from the items in house vector
 				}
+
+				itemsInHouse->erase(
+					std::remove_if(itemsInHouse->begin(), itemsInHouse->end(),
+						[&](const ItemInfo& inHouse)
+						{
+							return inHouse.Location.x == bestItem.Location.x
+								&& inHouse.Location.y == bestItem.Location.y;
+						}),
+					itemsInHouse->end()
+				); // Remove item from the items in house vector
 			}
 			else
 			{
@@ -520,6 +566,13 @@ namespace BT_Actions
 			return Elite::BehaviorState::Running;
 		}
 
+		//Exit house if all points are cleared
+		if (pInterface->Agent_GetInfo().IsInHouse)
+		{
+			// This is so I make sure that the states only get reset after we exit
+			return Elite::BehaviorState::Success;
+		}
+
 		// Completed search: clear points, reset state, mark house done
 		bool found = false;
 		for (auto& lt : *pLootedHousesTimers)
@@ -540,6 +593,40 @@ namespace BT_Actions
 		pNearestHouse->Center = Elite::ZeroVector2;
 		std::cout << "Finished searching house." << std::endl;
 		return Elite::BehaviorState::Success;
+	}
+
+	Elite::BehaviorState ExitHouse(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		SteeringPlugin_Output* pSteeringOutput{ nullptr };
+		float* pDeltaTime{ nullptr };
+		HouseInfo* pNearestHouse{ nullptr };
+
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("SteeringOutput", pSteeringOutput);
+		pBlackboard->GetData("DeltaTime", pDeltaTime);
+		pBlackboard->GetData("NearestHouse", pNearestHouse);
+
+
+		assert(pInterface && "Interface not set in blackboard");
+		assert(pSteeringOutput && "SteeringOutput not set in blackboard");
+		assert(pDeltaTime && "DeltaTime not set in blackboard");
+		assert(pNearestHouse && "NearestHouse not set in blackboard");
+
+		if (pInterface->Agent_GetInfo().IsInHouse)
+		{
+			Seek seek;
+			TargetData target;
+			Elite::Vector2 targetPosition = pNearestHouse->Center;
+			targetPosition.x += pNearestHouse->Size.x * 0.5f + 5;
+			target.Position = pInterface->NavMesh_GetClosestPathPoint(targetPosition);
+			seek.SetTarget(target);
+			*pSteeringOutput = seek.CalculateSteering(*pDeltaTime, pBlackboard);
+			return Elite::BehaviorState::Running;
+		}
+
+		return Elite::BehaviorState::Success; // Always success, as we are exiting the house
 	}
 }
 
