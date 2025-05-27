@@ -42,13 +42,18 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 		new Elite::BehaviorAction(BT_Actions::ExitHouse)
 		});
 
-	//ROOT
 	auto* survival = new Elite::BehaviorSelector({
-		houseSearch,
-		scanAndExplore
+	houseSearch,
+	scanAndExplore
+		});
+	//ROOT
+	auto* root = new Elite::BehaviorSequence({
+		new Elite::BehaviorAction(BT_Actions::UpdateFovData),
+		survival
 		});
 
-	m_pBehaviorTree = new Elite::BehaviorTree(m_Blackboard, survival);
+
+	m_pBehaviorTree = new Elite::BehaviorTree(m_Blackboard, root);
 
 	//Information for the leaderboards!
 	info.BotName = "Wanton";

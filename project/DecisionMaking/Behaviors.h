@@ -161,6 +161,41 @@ void SmartPickup(const ItemInfo& newItem, IExamInterface* pInterface)
 
 namespace BT_Actions 
 {
+	Elite::BehaviorState UpdateFovData(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		std::vector<HouseInfo>* pFoundHouses{ nullptr };
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("FoundHouses", pFoundHouses);
+
+		assert(pInterface && "Interface not set in blackboard");
+		assert(pFoundHouses && "FoundHouses not set in blackboard");
+
+		// Update the items in FOV
+		FOVStats fovStats = pInterface->FOV_GetStats();
+		if (fovStats.NumHouses > 0)
+		{
+			auto housesInFov = pInterface->GetHousesInFOV();
+			for (const auto& houseInFov : housesInFov)
+			{
+				bool shouldAdd = true;
+				for (const auto house : *pFoundHouses)
+				{
+					if (house.Center == houseInFov.Center)
+					{
+						shouldAdd = false; // House already exists in found houses
+					}
+				}
+				if (shouldAdd)
+				{
+					pFoundHouses->push_back(houseInFov);
+				}
+			}
+		}
+
+		return Elite::BehaviorState::Success; 
+	}
 
 	Elite::BehaviorState Explore(Elite::Blackboard* const pBlackboard)
 	{
@@ -231,6 +266,7 @@ namespace BT_Actions
 	// Find the nearest house in FOV and add it to the found houses list if not already present
 	Elite::BehaviorState FindNearestHouse(Elite::Blackboard* const pBlackboard)
 	{
+		// Retrieve blackboard data
 		IExamInterface* pInterface{ nullptr };
 		std::vector<std::pair<float, HouseInfo>>* pLootedHousesTimers{ nullptr };
 		HouseInfo* pNearestHouse{ nullptr };
@@ -246,67 +282,112 @@ namespace BT_Actions
 		assert(pNearestHouse && "NearestHouse not set in blackboard");
 		assert(pFoundHouses && "FoundHouses not set in blackboard");
 
-		if (pInterface->FOV_GetStats().NumHouses == 0)
-		{
-			return Elite::BehaviorState::Failure; // No houses in FOV
-		}
+		const float timeUntilReloot{ 200.f };
 
-		auto houses = pInterface->GetHousesInFOV();
-
-		if (pNearestHouse->Center != Elite::Vector2(0, 0))
-		{
-			for (const auto house : *pFoundHouses)
-			{
-				for (const auto housesInFov : houses)
-				{
-					if (house.Center == housesInFov.Center)
-					{
-						return Elite::BehaviorState::Success;
-					}
-				}
-			}
+		// If already have a target, no need to search
+		if (pNearestHouse->Center != Elite::ZeroVector2)
 			return Elite::BehaviorState::Success;
+
+		// Get FOV stats to avoid expensive calls
+		const auto stats = pInterface->FOV_GetStats();
+		const bool fovEmpty = (stats.NumHouses == 0);
+
+		// Check if all found houses are in timers and still cooling down (vacuously true if none)
+		bool allFoundInTimersAndCooldown = true;
+		for (const auto& found : *pFoundHouses)
+		{
+			auto it = std::find_if(
+				pLootedHousesTimers->begin(),
+				pLootedHousesTimers->end(),
+				[&found](const std::pair<float, HouseInfo>& entry) { return entry.second.Center == found.Center; }
+			);
+			if (it == pLootedHousesTimers->end() || it->first >= timeUntilReloot)
+			{
+				allFoundInTimersAndCooldown = false;
+				break;
+			}
 		}
 
-		if (houses.empty())
+		// Check if all timers are still on cooldown (vacuously false if none)
+		bool allTimersOnCooldown = !pLootedHousesTimers->empty();
+		for (const auto& entry : *pLootedHousesTimers)
 		{
-			return Elite::BehaviorState::Failure; // No houses found
+			if (entry.first >= timeUntilReloot)
+			{
+				allTimersOnCooldown = false;
+				break;
+			}
 		}
 
-		HouseInfo nearestHouse;
-		float distance = FLT_MAX;
-		for (const auto& house : houses)
+		// Initial failure if no FOV houses AND all found are in timers & cooling AND all timers on cooldown
+		if (fovEmpty && allFoundInTimersAndCooldown && allTimersOnCooldown)
+			return Elite::BehaviorState::Failure;
+
+		// Only fetch FOV houses if there are any
+		std::vector<HouseInfo> housesInFOV;
+		if (!fovEmpty)
+			housesInFOV = pInterface->GetHousesInFOV();
+
+		// Helper to check cooldown status
+		auto isOnCooldown = [&](const HouseInfo& house)
+			{
+				auto it = std::find_if(
+					pLootedHousesTimers->begin(),
+					pLootedHousesTimers->end(),
+					[&house](const std::pair<float, HouseInfo>& entry) { return entry.second.Center == house.Center; }
+				);
+				return it != pLootedHousesTimers->end() && it->first < timeUntilReloot;
+			};
+
+		// Build list of candidates: any FOV or found house not on cooldown (including those not in timers)
+		std::vector<HouseInfo> candidates;
+		for (const auto& house : housesInFOV)
 		{
-			float lootedHouseTimer = FLT_MAX;
-			for (const auto& lootedHouse : *pLootedHousesTimers)
+			if (!isOnCooldown(house))
+				candidates.push_back(house);
+		}
+		for (const auto& house : *pFoundHouses)
+		{
+			if (!isOnCooldown(house))
+				candidates.push_back(house);
+		}
+
+		// If still no candidates, failure
+		if (candidates.empty())
+			return Elite::BehaviorState::Failure;
+
+		// Choose nearest candidate
+		HouseInfo nearest{};
+		float bestDistSq = FLT_MAX;
+		const auto agentPos = pInterface->Agent_GetInfo().Position;
+		for (const auto& house : candidates)
+		{
+			float distSq = Elite::DistanceSquared(agentPos, house.Center);
+			if (distSq < bestDistSq)
 			{
-				if (lootedHouse.second.Center == house.Center)
-				{
-					lootedHouseTimer = lootedHouse.first; // Get the timer for the looted house
-					break;
-				}
-			}
-			float currentDistance = Elite::DistanceSquared(pInterface->Agent_GetInfo().Position, house.Center);
-			if (currentDistance < distance && lootedHouseTimer >= 200.f)
-			{
-				distance = currentDistance;
-				nearestHouse = house;
+				bestDistSq = distSq;
+				nearest = house;
 			}
 		}
-		std::cout << "Nearest house found at: " << nearestHouse.Center.x << ", " << nearestHouse.Center.y << std::endl;
-		pNearestHouse->Center = nearestHouse.Center;
-		pNearestHouse->Size = nearestHouse.Size;
-		
-		for (const auto house : *pFoundHouses)
+
+		// Update blackboard
+		pNearestHouse->Center = nearest.Center;
+		pNearestHouse->Size = nearest.Size;
+		std::cout << "Nearest house found at: " << nearest.Center.x << ", " << nearest.Center.y << std::endl;
+
+		// Record discovery if new
+		if (std::none_of(
+			pFoundHouses->begin(),
+			pFoundHouses->end(),
+			[&nearest](const HouseInfo& h) { return h.Center == nearest.Center; })
+			)
 		{
-			if (house.Center == nearestHouse.Center)
-			{
-				return Elite::BehaviorState::Success; //No need to add it
-			}
+			pFoundHouses->push_back(nearest);
 		}
-		pFoundHouses->push_back(nearestHouse); 
-		return Elite::BehaviorState::Success; // Always success, as we found a house
+
+		return Elite::BehaviorState::Success;
 	}
+
 
 	static bool isRegenningStamina = false;
 	Elite::BehaviorState MoveToNearestHouse(Elite::Blackboard* const pBlackboard)
