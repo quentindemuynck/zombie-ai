@@ -13,13 +13,24 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	m_pInterface = static_cast<IExamInterface*>(pInterface);
 	m_SteeringOutput = new SteeringPlugin_Output();
 	m_pDeltaTime = new float(0.f); //Initialize the delta time pointer
+	m_pScanTimer = new float(0.f); //Initialize the scan timer pointer
 	CreateBlackboard();
 
 	auto* explore = new Elite::BehaviorAction(BT_Actions::Explore);
+	auto* scanSequence = new Elite::BehaviorSequence(
+		{
+	new Elite::BehaviorConditional(BT_Conditions::ScanTimerOver),
+	new Elite::BehaviorAction(BT_Actions::ScanAround)
+		});
+
+	auto* scanAndExplore = new Elite::BehaviorSequence({
+		explore,
+		scanSequence
+		});
 
 	//ROOT
 	auto* survival = new Elite::BehaviorSelector({
-		explore
+		scanAndExplore
 		});
 
 	m_pBehaviorTree = new Elite::BehaviorTree(m_Blackboard, survival);
@@ -45,6 +56,8 @@ void SurvivalAgentPlugin::DllShutdown()
 	SAFE_DELETE(m_pBehaviorTree);
 	SAFE_DELETE(m_Blackboard);
 	SAFE_DELETE(m_SteeringOutput);
+	SAFE_DELETE(m_pDeltaTime);
+	SAFE_DELETE(m_pScanTimer);
 }
 
 //Called only once, during initialization. Only works in DEBUG Mode
@@ -139,6 +152,7 @@ SteeringPlugin_Output SurvivalAgentPlugin::UpdateSteering(float dt)
 {
 	*m_SteeringOutput = SteeringPlugin_Output();
 	*m_pDeltaTime = dt;
+	*m_pScanTimer += dt; //Update the scan timer
 	//Use the Interface (IAssignmentInterface) to 'interface' with the AI_Framework
 	auto agentInfo = m_pInterface->Agent_GetInfo();
 
@@ -256,6 +270,7 @@ void SurvivalAgentPlugin::CreateBlackboard()
 	m_Blackboard->AddData("Interface", m_pInterface);
 	m_Blackboard->AddData("SteeringOutput", m_SteeringOutput);
 	m_Blackboard->AddData("DeltaTime", m_pDeltaTime);
+	m_Blackboard->AddData("ScanTimer", m_pScanTimer);
 }
 
 

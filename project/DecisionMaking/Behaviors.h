@@ -43,6 +43,42 @@ namespace BT_Actions
 		SAFE_DELETE(pWander);
 		return Elite::BehaviorState::Success; // Always succes
 	}
+
+	static float timeScanning = 0.0f;
+	Elite::BehaviorState ScanAround(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		SteeringPlugin_Output* pSteeringOutput{ nullptr };
+		float* pDeltaTime{ nullptr };
+		float* pScanTimer{ nullptr };
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("SteeringOutput", pSteeringOutput);
+		pBlackboard->GetData("DeltaTime", pDeltaTime);
+		pBlackboard->GetData("ScanTimer", pScanTimer);
+
+
+		assert(pInterface && "Interface not set in blackboard");
+		assert(pSteeringOutput && "SteeringOutput not set in blackboard");
+		assert(pDeltaTime && "DeltaTime not set in blackboard");
+		assert(pScanTimer && "ScanTimer not set in blackboard");
+		std::cout << "Scanning around..." << std::endl;
+
+
+		timeScanning += *pDeltaTime;
+
+		pSteeringOutput->AutoOrient = false;
+		pSteeringOutput->AngularVelocity = pInterface->Agent_GetInfo().MaxAngularSpeed;
+
+		if (timeScanning >= 2.f) // If scan time is over
+		{
+			timeScanning = 0.0f; // Reset scan timer
+			*pScanTimer = 0.0f; // Reset scan timer in blackboard
+			std::cout << "StopScanning..." << std::endl;
+		}
+		return Elite::BehaviorState::Success; // Always succes
+
+	}
 }
 
 namespace BT_Conditions
@@ -67,6 +103,25 @@ namespace BT_Conditions
 	//
 	//	return isInDetectionRadius && isInLineOfSight;
 	//}
+
+	bool IsHealthLow(Elite::Blackboard* const pBlackboard)
+	{
+		return false;
+	}
+
+	bool ScanTimerOver(Elite::Blackboard* const pBlackboard)
+	{
+		float* pScanTimer{ nullptr };
+		pBlackboard->GetData("ScanTimer", pScanTimer);
+		assert(pScanTimer && "ScanTimer not set in blackboard");
+		const float scanTime = 5.0f; // 1 second
+		if (*pScanTimer >= scanTime)
+		{
+			return true;
+		}
+		return false;
+	}
+
 }
 
 #endif

@@ -49,6 +49,7 @@ private:
 	//Blackboard adds
 	SteeringPlugin_Output* m_SteeringOutput = nullptr;
 	float* m_pDeltaTime = nullptr; //Used to pass the delta time to the behavior tree
+	float* m_pScanTimer = nullptr;
 };
 
 //ENTRY

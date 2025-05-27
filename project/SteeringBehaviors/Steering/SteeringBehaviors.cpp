@@ -1,4 +1,4 @@
-//Precompiled Header [ALWAYS ON TOP IN CPP]
+﻿//Precompiled Header [ALWAYS ON TOP IN CPP]
 #include "../project/stdafx.h"
 
 //Includes
@@ -196,7 +196,7 @@ SteeringPlugin_Output Wander::CalculateSteering(float deltaT, Elite::Blackboard*
 		headingAngle = m_WanderAngle;
 	}
 
-	// 4) Compute circle?center in front of agent (world space)
+	// 4) Compute circle‐center in front of agent (world space)
 	Elite::Vector2 forward{ std::cos(headingAngle), std::sin(headingAngle) };
 	Elite::Vector2 circleCenter = forward * m_WanderDistance;
 
