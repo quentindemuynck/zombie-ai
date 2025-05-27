@@ -3,171 +3,186 @@
 
 //Includes
 #include "SteeringBehaviors.h"
-#include "../SteeringAgent.h"
-#include "../inc/EliteMath/EMatrix2x3.h"
-#include "../inc/EliteMath/EMathUtilities.h"
 #include "../inc/EliteMath/EMath.h"
 #include <limits>
 
+#include "IExamInterface.h"
+
 //SEEK
 //****
-SteeringOutput Seek::CalculateSteering(float deltaT, SteeringAgent* const pAgent)
+SteeringPlugin_Output Seek::CalculateSteering(float deltaT, Elite::Blackboard* blackboard)
 {
-	SteeringOutput steering = {};
-	steering.LinearVelocity = m_Target.Position - pAgent->GetPosition();
-	steering.LinearVelocity.Normalize();
-	steering.LinearVelocity *= pAgent->GetMaxLinearSpeed();
+	SteeringPlugin_Output steering = {};
 
-	if(pAgent->GetDebugRenderingEnabled())
-	{
-	//	DEBUGRENDERER2D->DrawDirection(pAgent->GetPosition(), steering.LinearVelocity, 5, { 0, 1, 1, 1.f }, 0.40f);
-	}
+	IExamInterface* interface{ nullptr };
+	blackboard->GetData("Interface", interface);
+
+	assert(interface && "Interface not found in blackboard.");
+
+
+	steering.LinearVelocity = m_Target.Position - interface->Agent_GetInfo().Position;
+	steering.LinearVelocity.Normalize();
+	steering.LinearVelocity *= interface->Agent_GetInfo().MaxLinearSpeed;
+
 	return steering;
 }
 
 //ARRIVE
 //****
-SteeringOutput Arrive::CalculateSteering(float deltaT, SteeringAgent* const pAgent)
+SteeringPlugin_Output Arrive::CalculateSteering(float deltaT, Elite::Blackboard* blackboard)
 {
-	SteeringOutput steering = {};
+	SteeringPlugin_Output steering = {};
 
-	steering.LinearVelocity = m_Target.Position - pAgent->GetPosition();
+	IExamInterface* interface{ nullptr };
+	blackboard->GetData("Interface", interface);
+
+	assert(interface && "Interface not found in blackboard.");
+
+	steering.LinearVelocity = m_Target.Position - interface->Agent_GetInfo().Position;
 	const float distance = steering.LinearVelocity.Normalize() - m_TargetRadius;
 
 	if (distance < m_SlowRadius)
 	{
-		steering.LinearVelocity *= pAgent->GetMaxLinearSpeed() * (distance / (m_SlowRadius + m_TargetRadius));
+		steering.LinearVelocity *= interface->Agent_GetInfo().MaxLinearSpeed * (distance / (m_SlowRadius + m_TargetRadius));
 	}
 	else
 	{
-		steering.LinearVelocity *= pAgent->GetMaxLinearSpeed();
-	}
-	if (pAgent->GetDebugRenderingEnabled())
-	{
-	//	const Elite::Vector2 pos = pAgent->GetPosition();
-	//	DEBUGRENDERER2D->DrawCircle(pos, m_SlowRadius, Elite::Color{0,1,1,1}, 0.7);
-	//	DEBUGRENDERER2D->DrawCircle(pos, m_TargetRadius, Elite::Color{ 0,1,0,1 }, 0.7);
-	//	DEBUGRENDERER2D->DrawDirection(pos, steering.LinearVelocity, steering.LinearVelocity.Magnitude(), {0, 1, 1, 1.f}, 0.40f);
-
-
+		steering.LinearVelocity *= interface->Agent_GetInfo().MaxLinearSpeed;
 	}
 
 	return steering;
 }
 
 
-SteeringOutput Flee::CalculateSteering(float deltaT, SteeringAgent* const pAgent)
+SteeringPlugin_Output Flee::CalculateSteering(float deltaT, Elite::Blackboard* blackboard)
 {
-	SteeringOutput steering = {};
-	steering.LinearVelocity = m_Target.Position - pAgent->GetPosition();
+	SteeringPlugin_Output steering = {};
+
+
+	IExamInterface* interface{ nullptr };
+	blackboard->GetData("Interface", interface);
+
+	assert(interface && "Interface not found in blackboard.");
+
+	steering.LinearVelocity = m_Target.Position - interface->Agent_GetInfo().Position;
 	steering.LinearVelocity.Normalize();
-	steering.LinearVelocity *= pAgent->GetMaxLinearSpeed();
+	steering.LinearVelocity *= interface->Agent_GetInfo().MaxLinearSpeed;
 	steering.LinearVelocity *= -1;
 
-	if (pAgent->GetDebugRenderingEnabled())
-	{
-	//	DEBUGRENDERER2D->DrawDirection(pAgent->GetPosition(), steering.LinearVelocity, 5, { 0, 1, 1, 1.f }, 0.40f);
-	}
+
 	return steering;
 }
 
-SteeringOutput Face::CalculateSteering(float deltaT, SteeringAgent* const pAgent)
+SteeringPlugin_Output Face::CalculateSteering(float deltaT, Elite::Blackboard* blackboard)
 {
-	SteeringOutput steering = {};
-	pAgent->SetAutoOrient(false);
-	Elite::Vector2 goalRotationVector = m_Target.Position - pAgent->GetPosition();
+	SteeringPlugin_Output steering = {};
+
+
+	IExamInterface* interface{ nullptr };
+	blackboard->GetData("Interface", interface);
+
+	assert(interface && "Interface not found in blackboard.");
+
+	steering.AutoOrient = false;
+	Elite::Vector2 goalRotationVector = m_Target.Position - interface->Agent_GetInfo().Position;
 	goalRotationVector.Normalize();
 	float angle = atan2f(goalRotationVector.y, goalRotationVector.x);
-	steering.AngularVelocity = angle - pAgent->GetRotation();
+	steering.AngularVelocity = angle - interface->Agent_GetInfo().Orientation;
 	return steering;
 }
 
-SteeringOutput Pursuit::CalculateSteering(float deltaT, SteeringAgent* const pAgent)
+SteeringPlugin_Output Pursuit::CalculateSteering(float deltaT, Elite::Blackboard* blackboard)
 {
-	SteeringOutput steering = {};
+	SteeringPlugin_Output steering = {};
 
-	Elite::Vector2 direction = m_Target.Position - pAgent->GetPosition();
+	IExamInterface* interface{ nullptr };
+	blackboard->GetData("Interface", interface);
+
+	assert(interface && "Interface not found in blackboard.");
+
+	Elite::Vector2 direction = m_Target.Position - interface->Agent_GetInfo().Position;
 	float distance = direction.Magnitude();
 
-	Elite::Vector2 relativeVelocity = m_Target.LinearVelocity - pAgent->GetLinearVelocity();
+	Elite::Vector2 relativeVelocity = m_Target.LinearVelocity - interface->Agent_GetInfo().LinearVelocity;
 	float relativeSpeed = relativeVelocity.Magnitude();
 
 	float predictionTime = (relativeSpeed > 0) ? (distance / relativeSpeed) : 0;
 
 	Elite::Vector2 predictedPosition = m_Target.Position + (m_Target.LinearVelocity * predictionTime);
 
-	steering.LinearVelocity = predictedPosition - pAgent->GetPosition();
+	steering.LinearVelocity = predictedPosition - interface->Agent_GetInfo().Position;
 	if (steering.LinearVelocity.Magnitude() > 0)
 	{
 		steering.LinearVelocity.Normalize();
-		steering.LinearVelocity *= pAgent->GetMaxLinearSpeed();
-	}
-
-	// Debug rendering
-	if (pAgent->GetDebugRenderingEnabled())
-	{
-	//	DEBUGRENDERER2D->DrawDirection(pAgent->GetPosition(), steering.LinearVelocity, 5, { 0, 1, 1, 1.f }, 0.40f);
-	//	DEBUGRENDERER2D->DrawPoint(predictedPosition, 5, { 1, 0, 0, 1.f }); // Red dot at predicted position
+		steering.LinearVelocity *= interface->Agent_GetInfo().MaxLinearSpeed;
 	}
 
 	return steering;
 }
 
-SteeringOutput Evade::CalculateSteering(float deltaT, SteeringAgent* const pAgent)
+SteeringPlugin_Output Evade::CalculateSteering(float deltaT, Elite::Blackboard* blackboard)
 {
-	SteeringOutput steering = {};
+	SteeringPlugin_Output steering = {};
+
+	IExamInterface* interface{ nullptr };
+	blackboard->GetData("Interface", interface);
+
+	assert(interface && "Interface not found in blackboard.");
 
 
-	Elite::Vector2 direction = m_Target.Position - pAgent->GetPosition();
+	Elite::Vector2 direction = m_Target.Position - interface->Agent_GetInfo().Position;
 	float distance = direction.Magnitude();
 
-	if (distance > m_EvadeRadius)
-	{
-		steering.IsValid = false;
-		return steering;
-	}
+	// I dont think this is necessary, but it was in the original code
+	// The behaviour tree should take care of this
 
-	Elite::Vector2 relativeVelocity = m_Target.LinearVelocity - pAgent->GetLinearVelocity();
+	//if (distance > m_EvadeRadius)
+	//{
+	//	steering.IsValid = false;
+	//	return steering;
+	//}
+
+	Elite::Vector2 relativeVelocity = m_Target.LinearVelocity - interface->Agent_GetInfo().LinearVelocity;
 	float relativeSpeed = relativeVelocity.Magnitude();
 
 	float predictionTime = (relativeSpeed > 0) ? (distance / relativeSpeed) : 0;
 
 	Elite::Vector2 predictedPosition = m_Target.Position + (m_Target.LinearVelocity * predictionTime);
 
-	steering.LinearVelocity = predictedPosition - pAgent->GetPosition();
+	steering.LinearVelocity = predictedPosition - interface->Agent_GetInfo().Position;
 	if (steering.LinearVelocity.Magnitude() > 0)
 	{
 		steering.LinearVelocity.Normalize();
-		steering.LinearVelocity *= -pAgent->GetMaxLinearSpeed();
+		steering.LinearVelocity *= -interface->Agent_GetInfo().MaxLinearSpeed;
 	}
 
 	// Debug rendering
-	if (pAgent->GetDebugRenderingEnabled())
-	{
-	//	DEBUGRENDERER2D->DrawDirection(pAgent->GetPosition(), steering.LinearVelocity, 5, { 0, 1, 1, 1.f }, 0.40f);
-	//	DEBUGRENDERER2D->DrawPoint(predictedPosition, 5, { 1, 0, 0, 1.f }); // Red dot at predicted position
-	}
 
 	return steering;
 }
 
-SteeringOutput Wander::CalculateSteering(float deltaT, SteeringAgent* const pAgent)
+SteeringPlugin_Output Wander::CalculateSteering(float deltaT, Elite::Blackboard* blackboard)
 {
-	SteeringOutput steering = {};
+	SteeringPlugin_Output steering = {};
 
-	const float maxSpeed = pAgent->GetMaxLinearSpeed();
+	IExamInterface* interface{ nullptr };
+	blackboard->GetData("Interface", interface);
+
+	assert(interface && "Interface not found in blackboard.");
+
+	const float maxSpeed = interface->Agent_GetInfo().MaxLinearSpeed;
 	const float wanderDistance = 2.f;
 	const float wanderJitter = 0.2f;
 
 	// Calculate the circle center
-	Elite::Vector2 circleCenter = pAgent->GetLinearVelocity().GetNormalized() * wanderDistance;
+	Elite::Vector2 circleCenter = interface->Agent_GetInfo().LinearVelocity.GetNormalized() * wanderDistance;
 
 	// Calculate the displacement force
 	Elite::Vector2 displacement = { 1, -1 };
 	displacement *= m_WanderRadius;
 
 	// Randomly change the vector direction
-	float randomAngle = (Elite::RandomFloat() - 0.5f) / wanderJitter;
+	float randomAngle = (Elite::randomFloat() - 0.5f) / wanderJitter;
 	m_WanderAngle += randomAngle;
 
 	// Create the wander force
@@ -179,12 +194,6 @@ SteeringOutput Wander::CalculateSteering(float deltaT, SteeringAgent* const pAge
 
 	// Set the linear velocity towards the wander force
 	steering.LinearVelocity = wanderForce.GetNormalized() * maxSpeed;
-
-	if (pAgent->GetDebugRenderingEnabled())
-	{
-	//	DEBUGRENDERER2D->DrawCircle(pAgent->GetPosition() + circleCenter, m_WanderRadius, Elite::Color{ 0,0,1,0.5f }, 0.7f);
-	//	DEBUGRENDERER2D->DrawDirection(pAgent->GetPosition(), steering.LinearVelocity, 5.f, Elite::Color{ 0,1,0,0.5f }, 0.4f);
-	}
 
 	return steering;
 }

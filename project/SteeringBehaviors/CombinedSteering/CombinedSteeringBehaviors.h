@@ -24,7 +24,7 @@ public:
 	BlendedSteering(const std::vector<WeightedBehavior>& weightedBehaviors);
 
 	void AddBehaviour(const WeightedBehavior& weightedBehavior) { m_WeightedBehaviors.push_back(weightedBehavior); }
-	SteeringOutput CalculateSteering(float deltaT, SteeringAgent* pAgent) override;
+	SteeringPlugin_Output CalculateSteering(float deltaT, Elite::Blackboard* blackboard) override;
 
 	// returns a reference to the weighted behaviors, can be used to adjust weighting. Is not intended to alter the behaviors themselves.
 	std::vector<WeightedBehavior>& GetWeightedBehaviorsRef() { return m_WeightedBehaviors; }
@@ -45,7 +45,7 @@ public:
 	{}
 
 	void AddBehaviour(ISteeringBehavior* const pBehavior) { m_PriorityBehaviors.push_back(pBehavior); }
-	SteeringOutput CalculateSteering(float deltaT, SteeringAgent* pAgent) override;
+	SteeringPlugin_Output CalculateSteering(float deltaT, Elite::Blackboard* blackboard) override;
 
 private:
 	std::vector<ISteeringBehavior*> m_PriorityBehaviors = {};

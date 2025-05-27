@@ -11,7 +11,9 @@
 //-----------------------------------------------------------------
 #include <type_traits>
 
+#include "Exam_HelperStructs.h"
 #include "../SteeringHelpers.h"
+#include "EliteAI/EliteData/EBlackboard.h"
 class SteeringAgent;
 class Obstacle;
 
@@ -22,7 +24,7 @@ public:
 	ISteeringBehavior() = default;
 	virtual ~ISteeringBehavior() = default;
 
-	virtual SteeringOutput CalculateSteering(float deltaT, SteeringAgent* const pAgent) = 0;
+	virtual SteeringPlugin_Output CalculateSteering(float deltaT, Elite::Blackboard* blackboard) = 0;
 
 	//Seek Functions
 	void SetTarget(const TargetData& target) { m_Target = target; }
@@ -46,7 +48,7 @@ public:
 	virtual ~Seek() = default;
 
 	//Seek Behaviour
-	SteeringOutput CalculateSteering(float deltaT, SteeringAgent* const pAgent) override;
+	SteeringPlugin_Output CalculateSteering(float deltaT, Elite::Blackboard* blackboard) override;
 };
 
 
@@ -60,7 +62,7 @@ public:
 	virtual ~Arrive() = default;
 
 	//Arrive Behaviour
-	SteeringOutput CalculateSteering(float deltaT, SteeringAgent* const pAgent) override;
+	SteeringPlugin_Output CalculateSteering(float deltaT, Elite::Blackboard* blackboard) override;
 
 	//Arive functions
 
@@ -82,7 +84,7 @@ public:
 	virtual ~Flee() = default;
 
 	//Arrive Behaviour
-	SteeringOutput CalculateSteering(float deltaT, SteeringAgent* const pAgent) override;
+	SteeringPlugin_Output CalculateSteering(float deltaT, Elite::Blackboard* blackboard) override;
 
 	//Arive functions
 
@@ -104,7 +106,7 @@ public:
 	virtual ~Face() = default;
 
 	//Face Behaviour
-	SteeringOutput CalculateSteering(float deltaT, SteeringAgent* const pAgent) override;
+	SteeringPlugin_Output CalculateSteering(float deltaT, Elite::Blackboard* blackboard) override;
 
 protected:
 };
@@ -119,7 +121,7 @@ public:
 	virtual ~Pursuit() = default;
 
 	//Face Behaviour
-	SteeringOutput CalculateSteering(float deltaT, SteeringAgent* const pAgent) override;
+	SteeringPlugin_Output CalculateSteering(float deltaT, Elite::Blackboard* blackboard) override;
 
 protected:
 };
@@ -134,7 +136,7 @@ public:
 	virtual ~Evade() = default;
 
 	//Face Behaviour
-	SteeringOutput CalculateSteering(float deltaT, SteeringAgent* const pAgent) override;
+	SteeringPlugin_Output CalculateSteering(float deltaT, Elite::Blackboard* blackboard) override;
 	void SetEvadeRadius(float evadeRadius) { m_EvadeRadius = evadeRadius; }
 
 protected:
@@ -148,7 +150,7 @@ public:
 	virtual ~Wander() = default;
 
 	//Face Behaviour
-	SteeringOutput CalculateSteering(float deltaT, SteeringAgent* const pAgent) override;
+	SteeringPlugin_Output CalculateSteering(float deltaT, Elite::Blackboard* blackboard) override;
 
 protected:
 	float m_WanderRadius{ 5.f };

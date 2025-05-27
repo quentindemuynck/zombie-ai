@@ -9,6 +9,7 @@
 
 //--- Includes ---
 #include "EliteAI/EliteData/EBlackboard.h"
+#include "EliteAi/EliteDecisionMaking/EDecisionMaking.h"
 
 namespace Elite
 {
