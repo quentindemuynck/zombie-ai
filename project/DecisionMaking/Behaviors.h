@@ -79,16 +79,23 @@ namespace BT_Actions
 
 	}
 
+	// Find the nearest house in FOV and add it to the found houses list if not already present
 	Elite::BehaviorState FindNearestHouse(Elite::Blackboard* const pBlackboard)
 	{
 		IExamInterface* pInterface{ nullptr };
 		std::vector<std::pair<float, HouseInfo>>* pLootedHousesTimers{ nullptr };
+		HouseInfo* pNearestHouse{ nullptr };
+		std::vector<HouseInfo>* pFoundHouses{ nullptr };
 
 		pBlackboard->GetData("Interface", pInterface);
 		pBlackboard->GetData("LootedHousesTimers", pLootedHousesTimers);
+		pBlackboard->GetData("NearestHouse", pNearestHouse);
+		pBlackboard->GetData("FoundHouses", pFoundHouses);
 
 		assert(pInterface && "Interface not set in blackboard");
 		assert(pLootedHousesTimers && "LootedHousesTimers not set in blackboard");
+		assert(pNearestHouse && "NearestHouse not set in blackboard");
+		assert(pFoundHouses && "FoundHouses not set in blackboard");
 
 
 		auto houses = pInterface->GetHousesInFOV();
@@ -120,7 +127,74 @@ namespace BT_Actions
 			}
 		}
 		std::cout << "Nearest house found at: " << nearestHouse.Center.x << ", " << nearestHouse.Center.y << std::endl;
+		pNearestHouse->Center = nearestHouse.Center;
+		pNearestHouse->Size = nearestHouse.Size;
+		
+		for (const auto house : *pFoundHouses)
+		{
+			if (house.Center == nearestHouse.Center)
+			{
+				std::cout << "House already found." << std::endl;
+				return Elite::BehaviorState::Success; //No need to add it
+			}
+		}
+		pFoundHouses->push_back(nearestHouse); 
 		return Elite::BehaviorState::Success; // Always success, as we found a house
+	}
+
+	static bool isRegenningStamina = false;
+	Elite::BehaviorState MoveToNearestHouse(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		SteeringPlugin_Output* pSteeringOutput{ nullptr };
+		float* pDeltaTime{ nullptr };
+		HouseInfo* pNearestHouse{ nullptr };
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("SteeringOutput", pSteeringOutput);
+		pBlackboard->GetData("DeltaTime", pDeltaTime);
+		pBlackboard->GetData("NearestHouse", pNearestHouse);
+
+		assert(pInterface && "Interface not set in blackboard");
+		assert(pSteeringOutput && "SteeringOutput not set in blackboard");
+		assert(pDeltaTime && "DeltaTime not set in blackboard");
+		assert(pNearestHouse && "NearestHouse not set in blackboard");
+
+		if (pNearestHouse->Center == Elite::ZeroVector2)
+		{
+			std::cout << "No nearest house found." << std::endl;
+			return Elite::BehaviorState::Failure; // No nearest house found
+		}
+
+		if (Elite::DistanceSquared(pInterface->Agent_GetInfo().Position, pNearestHouse->Center) < 1.f)
+		{
+			std::cout << "Reached nearest house at: " << pNearestHouse->Center.x << ", " << pNearestHouse->Center.y << std::endl;
+			return Elite::BehaviorState::Success; // Already at the nearest house
+		}
+
+
+		// go to house center
+		Seek seek;
+		seek.SetTarget(pInterface->NavMesh_GetClosestPathPoint(pNearestHouse->Center));
+		*pSteeringOutput = seek.CalculateSteering(*pDeltaTime, pBlackboard);
+
+		// Run to the house will recover stamina once inside
+		if (pInterface->Agent_GetInfo().Stamina >= 4.f && !isRegenningStamina)
+		{
+			pSteeringOutput->RunMode = true;
+			pSteeringOutput->LinearVelocity.Normalize();
+			pSteeringOutput->LinearVelocity *= pInterface->Agent_GetInfo().MaxLinearSpeed;
+		}
+		else if (pInterface->Agent_GetInfo().Stamina >= 10.0f)
+		{
+			isRegenningStamina = false; // Reset regen state when stamina is full
+		}
+		else
+		{
+			isRegenningStamina = true;
+		}
+
+		return Elite::BehaviorState::Running; // Always success, as we are moving to the nearest house
 	}
 }
 

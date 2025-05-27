@@ -15,6 +15,8 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	m_pDeltaTime = new float(0.f); //Initialize the delta time pointer
 	m_pScanTimer = new float(0.f); //Initialize the scan timer pointer
 	m_pLootedHousesTimers = new std::vector<std::pair<float, HouseInfo>>();
+	m_pNearestHouse = new HouseInfo();
+	m_pFoundHouses = new std::vector<HouseInfo>();
 	CreateBlackboard();
 
 	auto* explore = new Elite::BehaviorAction(BT_Actions::Explore);
@@ -29,8 +31,14 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 		scanSequence
 		});
 
+	auto* houseSearch = new Elite::BehaviorSequence({
+		new Elite::BehaviorAction(BT_Actions::FindNearestHouse),
+		new Elite::BehaviorAction(BT_Actions::MoveToNearestHouse)
+		});
+
 	//ROOT
 	auto* survival = new Elite::BehaviorSelector({
+		houseSearch,
 		scanAndExplore
 		});
 
@@ -60,6 +68,8 @@ void SurvivalAgentPlugin::DllShutdown()
 	SAFE_DELETE(m_pDeltaTime);
 	SAFE_DELETE(m_pScanTimer);
 	SAFE_DELETE(m_pLootedHousesTimers);
+	SAFE_DELETE(m_pNearestHouse);
+	SAFE_DELETE(m_pFoundHouses);
 }
 
 //Called only once, during initialization. Only works in DEBUG Mode
@@ -279,6 +289,8 @@ void SurvivalAgentPlugin::CreateBlackboard()
 	m_Blackboard->AddData("DeltaTime", m_pDeltaTime);
 	m_Blackboard->AddData("ScanTimer", m_pScanTimer);
 	m_Blackboard->AddData("LootedHousesTimers", m_pLootedHousesTimers);
+	m_Blackboard->AddData("NearestHouse", m_pNearestHouse);
+	m_Blackboard->AddData("FoundHouses", m_pFoundHouses);
 }
 
 
