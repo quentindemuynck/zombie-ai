@@ -61,6 +61,7 @@ private:
 	std::array<ItemInfo, MAX_SLOTS>* m_pInventory;
 	std::vector<GridNode>* m_pGridNodes; // Used for exploration
 	int* m_pCurrentTarget;
+	bool* m_pIsFleeingToHouse;
 
 	Elite::Vector2 m_CellSize;
 };

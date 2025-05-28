@@ -29,6 +29,8 @@
 
 namespace BT_Actions 
 {
+	static bool isRegenningStamina = false;
+
 	Elite::BehaviorState UpdateFovData(Elite::Blackboard* const pBlackboard)
 	{
 		IExamInterface* pInterface{ nullptr };
@@ -43,6 +45,8 @@ namespace BT_Actions
 		assert(pInterface && "Interface not set in blackboard");
 		assert(pFoundHouses && "FoundHouses not set in blackboard");
 		assert(pGridNodes && "GridNodes not set in blackboard");
+
+
 
 		// Update the items in FOV
 		FOVStats fovStats = pInterface->FOV_GetStats();
@@ -105,18 +109,6 @@ namespace BT_Actions
 		assert(pGridNodes && "GridNodes not set in blackboard");
 		assert(pCurrentTarget && "CurrentTarget not set in blackboard");
 
-
-		//Only for the debug version
-		for (auto item : pInterface->GetItemsInFOV())
-		{
-			ItemInfo iteminf;
-			if (pInterface->GrabNearestItem(iteminf))
-			{
-				SmartPickup(iteminf, pInterface, pInventory);
-			}
-		}
-
-
 		Wander wander;
 		*pSteeringOutput = wander.CalculateSteering(*pDeltaTime, pBlackboard);
 
@@ -154,6 +146,21 @@ namespace BT_Actions
 			WeightedBehavior* weightedWander = new WeightedBehavior(&wander, wanderWeight);
 			BlendedSteering blendedSteering({ *weightedSeek, *weightedWander });
 			*pSteeringOutput = blendedSteering.CalculateSteering(*pDeltaTime ,pBlackboard);
+		}
+
+		if (pInterface->Agent_GetInfo().Stamina >= 7.f && !isRegenningStamina)
+		{
+			pSteeringOutput->RunMode = true;
+			pSteeringOutput->LinearVelocity.Normalize();
+			pSteeringOutput->LinearVelocity *= pInterface->Agent_GetInfo().MaxLinearSpeed;
+		}
+		else if (pInterface->Agent_GetInfo().Stamina >= 10.0f)
+		{
+			isRegenningStamina = false; // Reset regen state when stamina is full
+		}
+		else
+		{
+			isRegenningStamina = true;
 		}
 
 		return Elite::BehaviorState::Success; // Always succes
@@ -213,7 +220,7 @@ namespace BT_Actions
 		assert(pNearestHouse && "NearestHouse not set in blackboard");
 		assert(pFoundHouses && "FoundHouses not set in blackboard");
 
-		const float timeUntilReloot{ 200.f };
+		const float timeUntilReloot{ 800.f };
 
 		// If already have a target, no need to search
 		if (pNearestHouse->Center != Elite::ZeroVector2)
@@ -320,7 +327,6 @@ namespace BT_Actions
 	}
 
 
-	static bool isRegenningStamina = false;
 	Elite::BehaviorState MoveToNearestHouse(Elite::Blackboard* const pBlackboard)
 	{
 		IExamInterface* pInterface{ nullptr };
@@ -382,7 +388,7 @@ namespace BT_Actions
 	}
 
 
-	static std::queue<Elite::Vector2> GenerateSearchWaypoints(const HouseInfo& house, float spacing = 12.f)
+	static std::queue<Elite::Vector2> GenerateSearchWaypoints(const HouseInfo& house, float spacing = 19.f)
 	{
 		std::queue<Elite::Vector2> waypoints;
 		const Elite::Vector2& c = house.Center;
@@ -429,11 +435,6 @@ namespace BT_Actions
 		return waypoints;
 	}
 
-
-
-
-	
-
 	Elite::BehaviorState SearchHouse(Elite::Blackboard* const pBlackboard)
 	{
 		IExamInterface* pInterface{ nullptr };
@@ -477,79 +478,6 @@ namespace BT_Actions
 		}
 
 		*pIsLooting = true; // Set looting state to true
-
-		auto items = pInterface->GetItemsInFOV();
-
-		for (const auto item : items)
-		{
-			// quick lambda to check if its already in the list
-			bool alreadyInHouse = std::any_of(
-				itemsInHouse->begin(),
-				itemsInHouse->end(),
-				[&](const ItemInfo& inHouse) 
-				{
-					return inHouse.Location.x == item.Location.x
-						&& inHouse.Location.y == item.Location.y;
-				}
-			);
-
-			//Add items
-			if (!alreadyInHouse)
-			{
-				itemsInHouse->push_back(item); // Add item to the items in house vector
-				std::cout << "Found item: " << static_cast<int>(item.Type) << " at: " << item.Location.x << ", " << item.Location.y << std::endl;
-			}
-		}
-
-		if (!itemsInHouse->empty())
-		{
-			float bestDist = FLT_MAX;
-			ItemInfo bestItem = itemsInHouse->at(0);
-
-			for (const auto& item : *itemsInHouse)
-			{
-				float d = Elite::DistanceSquared(pInterface->Agent_GetInfo().Position, item.Location);
-				if (d < bestDist)
-				{
-					bestDist = d;
-					bestItem = item;
-				}
-			}
-
-			if (bestDist < pInterface->Agent_GetInfo().GrabRange)
-			{
-				ItemInfo grabbedItem;
-				if (!ShouldPickUp(bestItem, pInterface, pInventory))
-				{
-					std::cout << "Item not worth picking up: " << static_cast<int>(bestItem.Type) << " at: " << bestItem.Location.x << ", " << bestItem.Location.y << std::endl;
-					pInterface->DestroyItem(bestItem);
-				}
-				else if (pInterface->GrabNearestItem(grabbedItem))
-				{
-					std::cout << "Grabbed item: " << static_cast<int>(bestItem.Type) << " at: " << bestItem.Location.x << ", " << bestItem.Location.y << std::endl;
-					SmartPickup(grabbedItem, pInterface, pInventory); // Smart pickup function to handle item management
-				}
-
-				itemsInHouse->erase(
-					std::remove_if(itemsInHouse->begin(), itemsInHouse->end(),
-						[&](const ItemInfo& inHouse)
-						{
-							return inHouse.Location.x == bestItem.Location.x
-								&& inHouse.Location.y == bestItem.Location.y;
-						}),
-					itemsInHouse->end()
-				); // Remove item from the items in house vector
-			}
-			else
-			{
-				Seek seek;
-				TargetData target;
-				target.Position = pInterface->NavMesh_GetClosestPathPoint(bestItem.Location);
-				seek.SetTarget(target);
-				*pSteeringOutput = seek.CalculateSteering(*pDeltaTime, pBlackboard);
-				return Elite::BehaviorState::Running; // Still searching for items
-			}
-		}
 
 		while (!pSearchPoints->empty())
 		{
@@ -610,6 +538,117 @@ namespace BT_Actions
 		std::cout << "Finished searching house." << std::endl;
 		return Elite::BehaviorState::Success;
 	}
+
+	Elite::BehaviorState FindItems(Elite::Blackboard* pBlackboard)
+	{
+		// Grab everything we need from the BB
+		IExamInterface* pInterface = nullptr;
+		std::vector<ItemInfo>* pFoundItems = nullptr;
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("ItemsInFoundHouse", pFoundItems);
+
+		assert(pInterface && "Interface not set");
+		assert(pFoundItems && "FoundItems not set");
+
+		// 1) collect current FOV items
+		if (pInterface->FOV_GetStats().NumItems != 0)
+		{
+			auto itemsInFOV = pInterface->GetItemsInFOV();
+			for (auto& item : itemsInFOV)
+			{
+				bool already = std::any_of(
+					pFoundItems->begin(), pFoundItems->end(),
+					[&](const ItemInfo& i) {
+						return i.Location == item.Location;
+					});
+
+				if (!already)
+					pFoundItems->push_back(item);
+			}
+		}
+
+		// 2) if we have *any* items in our list, signal Success
+		return pFoundItems->empty()
+			? Elite::BehaviorState::Failure
+			: Elite::BehaviorState::Success;
+	}
+
+	Elite::BehaviorState PickupItems(Elite::Blackboard* pBlackboard)
+	{
+		// pull in what we need
+		IExamInterface* pInterface = nullptr;
+		SteeringPlugin_Output* pSteeringOutput = nullptr;
+		float* pDeltaTime = nullptr;
+		std::vector<ItemInfo>* pFoundItems = nullptr;
+		std::array<ItemInfo, 5>* pInventory = nullptr;
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("SteeringOutput", pSteeringOutput);
+		pBlackboard->GetData("DeltaTime", pDeltaTime);
+		pBlackboard->GetData("ItemsInFoundHouse", pFoundItems);
+		pBlackboard->GetData("Inventory", pInventory);
+
+		assert(pInterface && "Interface missing");
+		assert(pSteeringOutput && "SteeringOutput missing");
+		assert(pDeltaTime && "DeltaTime missing");
+		assert(pFoundItems && "FoundItems missing");
+		assert(pInventory && "Inventory missing");
+
+		// if no items queued, we fail
+		if (pFoundItems->empty())
+			return Elite::BehaviorState::Failure;
+
+		// pick closest
+		auto& agentPos = pInterface->Agent_GetInfo().Position;
+		float bestDist = FLT_MAX;
+		int   bestIdx = 0;
+		for (int i = 0; i < (int)pFoundItems->size(); ++i)
+		{
+			float d = DistanceSquared(agentPos, (*pFoundItems)[i].Location);
+			if (d < bestDist)
+			{
+				bestDist = d;
+				bestIdx = i;
+			}
+		}
+		ItemInfo targetItem = (*pFoundItems)[bestIdx];
+
+		// inside grab range?
+		if (bestDist < pInterface->Agent_GetInfo().GrabRange * pInterface->Agent_GetInfo().GrabRange)
+		{
+			// either destroy or pick up
+			ItemInfo grabbed;
+			if (!ShouldPickUp(targetItem, pInterface, pInventory))
+			{
+				pInterface->DestroyItem(targetItem);
+			}
+			else if (pInterface->GrabNearestItem(grabbed))
+			{
+				SmartPickup(grabbed, pInterface, pInventory);
+			}
+			else
+			{
+				std::cout << "Failed to grab item: " << static_cast<int>(targetItem.Type) << std::endl;
+				return Elite::BehaviorState::Failure; // Failed to grab item
+			}
+
+			// remove from list
+			pFoundItems->erase(pFoundItems->begin() + bestIdx);
+			return Elite::BehaviorState::Success;
+		}
+
+		// steer toward it
+		Seek   seek;
+		TargetData td;
+		td.Position = pInterface->NavMesh_GetClosestPathPoint(targetItem.Location);
+		seek.SetTarget(td);
+		*pSteeringOutput = seek.CalculateSteering(*pDeltaTime, pBlackboard);
+		return Elite::BehaviorState::Running;
+
+	}
+
+
 
 	Elite::BehaviorState ExitHouse(Elite::Blackboard* const pBlackboard)
 	{
@@ -702,6 +741,306 @@ namespace BT_Actions
 		}
 		return Elite::BehaviorState::Success; // Always success, as we are removing empty items
 	}
+
+	//Combat
+	Elite::BehaviorState FleeToNearestHouse(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		SteeringPlugin_Output* pSteeringOutput{ nullptr };
+		float* pDeltaTime{ nullptr };
+		HouseInfo* pNearestHouse{ nullptr };
+		bool* pIsFleeing{ nullptr };
+		std::vector<HouseInfo>* pFoundHouses{ nullptr };
+
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("SteeringOutput", pSteeringOutput);
+		pBlackboard->GetData("DeltaTime", pDeltaTime);
+		pBlackboard->GetData("NearestHouse", pNearestHouse);
+		pBlackboard->GetData("IsFleeingToHouse", pIsFleeing);
+		pBlackboard->GetData("FoundHouses", pFoundHouses);
+
+
+		assert(pInterface && "Interface not set in blackboard");
+		assert(pSteeringOutput && "SteeringOutput not set in blackboard");
+		assert(pDeltaTime && "DeltaTime not set in blackboard");
+		assert(pNearestHouse && "NearestHouse not set in blackboard");
+		assert(pIsFleeing && "IsFleeing not set in blackboard");
+		assert(pFoundHouses && "FoundHouses not set in blackboard");
+
+
+
+
+		if (!*pIsFleeing)
+		{
+			// Set fleeing state to true
+			// Find the nearest house to flee to
+			float bestDistSqr = FLT_MAX;
+			float secondBestDistSqr = FLT_MAX;
+			HouseInfo nearestHouse = {};
+			HouseInfo secondHouse = {};
+
+			// Iterate once:
+			const auto& agentPos = pInterface->Agent_GetInfo().Position;
+			for (const auto& house : *pFoundHouses)
+			{
+				float d2 = Elite::DistanceSquared(agentPos, house.Center);
+
+				if (d2 < bestDistSqr)
+				{
+					secondBestDistSqr = bestDistSqr;
+					secondHouse = nearestHouse;
+
+					bestDistSqr = d2;
+					nearestHouse = house;
+				}
+				else if (d2 < secondBestDistSqr)
+				{
+					secondBestDistSqr = d2;
+					secondHouse = house;
+				}
+			}
+
+			*pNearestHouse = nearestHouse;
+			if (pInterface->Agent_GetInfo().IsInHouse)
+			{
+				*pNearestHouse = secondHouse; // If in house, flee to the second nearest house
+			}
+
+			*pIsFleeing = (pNearestHouse->Center != Elite::ZeroVector2) && pInterface->FOV_GetStats().NumEnemies > 0;
+		}
+
+		if (!*pIsFleeing)
+		{
+			return Elite::BehaviorState::Failure; // No nearest house to flee to
+		}
+
+		Seek seek;
+		TargetData target;
+		target.Position = pInterface->NavMesh_GetClosestPathPoint(pNearestHouse->Center);
+		seek.SetTarget(target);
+
+		if (pInterface->FOV_GetStats().NumEnemies > 0)
+		{
+			std::vector<Evade> evades;
+			float totalEvadeWeights = 0.5f;
+			float actualWeight = 0.0f;
+			for (const auto& enemy : pInterface->GetEnemiesInFOV())
+			{
+				Evade evade;
+				TargetData evadeTarget;
+				evadeTarget.Position = enemy.Location;
+				evadeTarget.LinearVelocity = enemy.LinearVelocity;
+				evade.SetTarget(evadeTarget);
+				evades.push_back(evade);
+			}
+			actualWeight = 0.5f / evades.size();
+			std::vector<WeightedBehavior> weightedEvadesAndSeek;
+			weightedEvadesAndSeek.push_back(WeightedBehavior{ &seek, 0.5f });
+
+			for (auto& evade : evades)
+			{
+				weightedEvadesAndSeek.push_back(WeightedBehavior{ &evade, actualWeight });
+			}
+
+			BlendedSteering blendedSteering(weightedEvadesAndSeek);
+			pSteeringOutput->AutoOrient = false;
+			*pSteeringOutput = blendedSteering.CalculateSteering(*pDeltaTime, pBlackboard);
+		}
+		else
+		{
+			*pSteeringOutput = seek.CalculateSteering(*pDeltaTime, pBlackboard);
+		}
+
+		if (pInterface->Agent_GetInfo().Stamina >= 0.5f && !isRegenningStamina)
+		{
+			pSteeringOutput->RunMode = true;
+			pSteeringOutput->LinearVelocity.Normalize();
+			pSteeringOutput->LinearVelocity *= pInterface->Agent_GetInfo().MaxLinearSpeed;
+		}
+		else if (pInterface->Agent_GetInfo().Stamina >= 10.0f)
+		{
+			isRegenningStamina = false; // Reset regen state when stamina is full
+		}
+		else
+		{
+			isRegenningStamina = true;
+		}
+
+
+		if (Elite::DistanceSquared(pInterface->Agent_GetInfo().Position, pNearestHouse->Center) < 5.f)
+		{
+			*pIsFleeing = false; // Reset fleeing state when reached the house
+			*pNearestHouse = HouseInfo{}; // Reset nearest house info
+			std::cout << "Reached nearest house to flee to at: " << pNearestHouse->Center.x << ", " << pNearestHouse->Center.y << std::endl;
+			return Elite::BehaviorState::Success; // Successfully fled to the nearest house
+		}
+		return Elite::BehaviorState::Running; // Still fleeing to the nearest house
+	}
+
+	Elite::BehaviorState Attack(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		SteeringPlugin_Output* pSteeringOutput{ nullptr };
+		std::array<ItemInfo, 5 >* pInventory{ nullptr };
+
+		float* pDeltaTime{ nullptr };
+
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("SteeringOutput", pSteeringOutput);
+		pBlackboard->GetData("DeltaTime", pDeltaTime);
+		pBlackboard->GetData("Inventory", pInventory);
+
+
+		assert(pInterface && "Interface not set in blackboard");
+		assert(pSteeringOutput && "SteeringOutput not set in blackboard");
+		assert(pDeltaTime && "DeltaTime not set in blackboard");
+		assert(pInventory && "Inventory not set in blackboard");
+
+		if (!(pInterface->FOV_GetStats().NumEnemies > 0))
+			return Elite::BehaviorState::Failure; // Attack behavior is not implemented yet
+
+		std::vector<std::pair<int, ItemInfo>> usableItemsAtIdx;
+		for (UINT i = 0; i < pInterface->Inventory_GetCapacity(); ++i)
+		{
+			if (pInventory->at(i).ItemHash != 0)
+			{
+				ItemInfo itemInfo = pInventory->at(i);
+				
+				if (itemInfo.Type == eItemType::SHOTGUN || itemInfo.Type == eItemType::PISTOL)
+				{
+					if (pInterface->FOV_GetStats().NumEnemies > 0)
+					{
+						usableItemsAtIdx.push_back({ i, itemInfo});
+					}
+				}
+			}
+		}
+		if (usableItemsAtIdx.empty())
+		{
+			return Elite::BehaviorState::Failure; // No usable items for attack
+		}
+
+		UINT idxToUse;
+		ItemInfo itemToUse;
+		if (SelectBestFitWeapon(idxToUse, usableItemsAtIdx, pInterface->FOV_GetStats().NumEnemies))
+		{
+			auto& enemies = pInterface->GetEnemiesInFOV();
+			if (!enemies.empty() && pInterface->Inventory_GetItem(idxToUse, itemToUse))
+			{
+				
+				Elite::Vector2   aimPos{};
+				Elite::Vector2   aimVel{};
+				if (itemToUse.Type == eItemType::SHOTGUN)
+				{
+					// average position and velocity
+					Elite::Vector2 sumPos{ 0,0 }, sumVel{ 0,0 };
+					for (auto const& e : enemies)
+					{
+						sumPos += e.Location;
+						sumVel += e.LinearVelocity;
+					}
+					float invN = 1.0f / static_cast<float>(enemies.size());
+					aimPos = sumPos * invN;
+					aimVel = sumVel * invN;
+				}
+				else  // pistol
+				{
+					// find nearest enemy
+					const auto& agentPos = pInterface->Agent_GetInfo().Position;
+					float   bestDistSqr = FLT_MAX;
+					int     bestIdx = 0;
+					for (int i = 0; i < (int)enemies.size(); ++i)
+					{
+						float d = DistanceSquared(agentPos, enemies[i].Location);
+						if (d < bestDistSqr)
+						{
+							bestDistSqr = d;
+							bestIdx = i;
+						}
+					}
+					aimPos = enemies[bestIdx].Location;
+					aimVel = enemies[bestIdx].LinearVelocity;
+				}
+
+				//  Ranges per weapon
+				float minRange, maxRange;
+				if (itemToUse.Type == eItemType::PISTOL)
+				{
+					minRange = 5.0f; maxRange = pInterface->Agent_GetInfo().FOV_Range *0.75;
+				}
+				else  // shotgun
+				{
+					minRange = pInterface->Agent_GetInfo().FOV_Range * 0.25;
+				}
+
+				//  Compute distance & facing
+				const auto& agentInfo = pInterface->Agent_GetInfo();
+				Elite::Vector2 toAim = aimPos - agentInfo.Position;
+				float dist = toAim.Magnitude();
+				Elite::Vector2  dir = toAim.GetNormalized();
+
+			
+				float angleToTarget = std::atan2f(dir.y, dir.x);
+				// Wrap the delta into 
+				float delta = angleToTarget - agentInfo.Orientation;
+				delta = std::atan2f(std::sinf(delta), std::cosf(delta));
+				const float maxAngleDiff = Elite::ToRadians(10.0f);  // or use your own deg?rad
+
+				bool inRange = dist >= minRange && dist <= maxRange;
+				bool facingOkay = std::fabs(delta) < maxAngleDiff;
+
+				// Ready to fire
+				if (inRange && facingOkay)
+				{
+					pInterface->Inventory_UseItem(idxToUse);
+					return Elite::BehaviorState::Success;
+				}
+
+
+				float mid = (minRange + maxRange) * 0.5f;
+				Seek seek;
+				TargetData td{};
+				td.Position = aimPos - dir * mid;
+				seek.SetTarget(td);
+
+				Face face;
+				td.Position = aimPos;
+				td.LinearVelocity = aimVel;
+				face.SetTarget(td);
+				pSteeringOutput->AutoOrient = false;
+				WeightedBehavior weightedSeek{ &seek, 0.5f };
+				WeightedBehavior weightedFace{ &face, 0.5f };
+				BlendedSteering blendedSteering({ weightedSeek, weightedFace });
+
+				*pSteeringOutput = blendedSteering.CalculateSteering(*pDeltaTime, pBlackboard);
+				pSteeringOutput->AutoOrient = false;
+
+
+				// Run if enough stamina
+				if (pInterface->Agent_GetInfo().Stamina >= 2.f && !isRegenningStamina)
+				{
+					pSteeringOutput->RunMode = true;
+					pSteeringOutput->LinearVelocity.Normalize();
+					pSteeringOutput->LinearVelocity *= pInterface->Agent_GetInfo().MaxLinearSpeed;
+				}
+				else if (pInterface->Agent_GetInfo().Stamina >= 10.0f)
+				{
+					isRegenningStamina = false;
+				}
+				else
+				{
+					isRegenningStamina = true;
+				}
+
+				return Elite::BehaviorState::Running;
+			}
+		}
+
+		return Elite::BehaviorState::Failure;
+
+	}
 }
 
 
@@ -712,7 +1051,7 @@ namespace BT_Conditions
 		float* pScanTimer{ nullptr };
 		pBlackboard->GetData("ScanTimer", pScanTimer);
 		assert(pScanTimer && "ScanTimer not set in blackboard");
-		const float scanTime = 5.0f; // 1 second
+		const float scanTime = 3.5f; 
 		if (*pScanTimer >= scanTime)
 		{
 			return true;
@@ -770,6 +1109,64 @@ namespace BT_Conditions
 		}
 
 		return  false;
+	}
+
+	bool AreEnemiesInFov(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		pBlackboard->GetData("Interface", pInterface);
+		assert(pInterface && "Interface not set in blackboard");
+		FOVStats fovStats = pInterface->FOV_GetStats();
+		if (fovStats.NumEnemies > 0)
+		{
+			return true; // Enemies are in FOV
+		}
+		return false; // No enemies in FOV
+	}
+
+	//Also checks for medkits
+	const float threshold = 3.0f;
+	bool IsAvailableHealthBelowThreshold(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		std::array<ItemInfo, 5>* pInventory{ nullptr };
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("Inventory", pInventory);
+		assert(pInterface && "Interface not set in blackboard");
+		assert(pInventory && "Inventory not set in blackboard");
+		UINT tmp;
+		float availableHealth = pInterface->Agent_GetInfo().Health;
+		for (UINT i = 0; i < pInterface->Inventory_GetCapacity(); ++i)
+		{
+			if (pInventory->at(i).ItemHash != 0)
+			{
+				ItemInfo itemInfo;
+				pInterface->Inventory_GetItem(i, itemInfo);
+				if (itemInfo.Type == eItemType::MEDKIT)
+				{
+					availableHealth += itemInfo.Value;
+				}
+			}
+		}
+		bool returnValue = (availableHealth < threshold);
+		if (returnValue)
+		{
+			std::cout << "Available health is below threshold: " << availableHealth << std::endl;
+		}
+		return returnValue; // Returns true if available health is below the threshold
+	}
+
+	bool EnemiesInFov(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		pBlackboard->GetData("Interface", pInterface);
+		assert(pInterface && "Interface not set in blackboard");
+		FOVStats fovStats = pInterface->FOV_GetStats();
+		if (fovStats.NumEnemies > 0)
+		{
+			return true; // Enemies are in FOV
+		}
+		return false; // No enemies in FOV
 	}
 
 }

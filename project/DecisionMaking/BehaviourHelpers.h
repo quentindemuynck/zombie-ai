@@ -44,7 +44,7 @@ bool ShouldPickUp(const ItemInfo& newItem, IExamInterface* pInterface, std::arra
 		auto worstIt = std::min_element(
 			sameType.begin(), sameType.end(),
 			[](auto& a, auto& b) { return a.Value < b.Value; });
-		return (newItem.Value > worstIt->Value);
+		return (newItem.Value >= worstIt->Value);
 	}
 
 	return true;
@@ -65,6 +65,7 @@ void HandleDropOrUse(IExamInterface* pInterface, UINT slot, eItemType type, std:
 	case eItemType::MEDKIT:
 	case eItemType::FOOD:
 		pInterface->Inventory_UseItem(slot);
+		pInterface->Inventory_RemoveItem(slot);
 		InventoryRemoveItem(slot, ownInv);
 		break;
 
@@ -124,7 +125,7 @@ void SmartPickup(const ItemInfo& newItem, IExamInterface* pInterface, std::array
 		eItemType victimType = worstIt->info.Type;
 
 		//Is the new item better than the worst of the same type?
-		if (newItem.Value > victimValue)
+		if (newItem.Value >= victimValue)
 		{
 			HandleDropOrUse(pInterface, victimSlot, victimType, ownInv);
 			pInterface->Inventory_AddItem(victimSlot, newItem);
@@ -235,5 +236,59 @@ bool GetClosestUnvisitedNode(const Elite::Vector2& fromPos, const std::vector<Gr
 	output = best; // Set the output to the closest unvisited node found
 	return toReturn; // nullptr if all nodes are visited
 }
+
+bool SelectBestFitWeapon(
+	UINT& invSlotOutput,
+	const std::vector<std::pair<int, ItemInfo>>& usableItemsAtIdx,
+	int numEnemiesInFov)
+{
+	// nothing to pick
+	if (usableItemsAtIdx.empty())
+		return false;
+
+	// only one weapon in inventory ? take it
+	if (usableItemsAtIdx.size() == 1)
+	{
+		invSlotOutput = usableItemsAtIdx[0].first;
+		return true;
+	}
+
+	// split into shotguns and pistols
+	std::vector<std::pair<int, ItemInfo>> shotguns, pistols;
+	shotguns.reserve(usableItemsAtIdx.size());
+	pistols.reserve(usableItemsAtIdx.size());
+
+	for (auto const& slotAndItem : usableItemsAtIdx)
+	{
+		const auto& item = slotAndItem.second;
+		if (item.Type == eItemType::SHOTGUN) shotguns.push_back(slotAndItem);
+		else if (item.Type == eItemType::PISTOL) pistols.push_back(slotAndItem);
+	}
+
+	// if only one type present, pick the one with lowest .Value
+	auto pickLowestValue = [&](auto& list) {
+		auto it = std::min_element(
+			list.begin(), list.end(),
+			[](auto const& a, auto const& b) {
+				return a.second.Value < b.second.Value;
+			});
+		invSlotOutput = it->first;
+		};
+
+	if (shotguns.empty() || pistols.empty())
+	{
+		pickLowestValue(shotguns.empty() ? pistols : shotguns);
+		return true;
+	}
+
+	// both types present: use shotgun if >1 enemy, else pistol
+	if (numEnemiesInFov > 1)
+		pickLowestValue(shotguns);
+	else
+		pickLowestValue(pistols);
+
+	return true;
+}
+
 
 
