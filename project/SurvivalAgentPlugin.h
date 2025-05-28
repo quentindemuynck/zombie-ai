@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include "IExamPlugin.h"
 #include "Exam_HelperStructs.h"
 #include "EliteAi/EliteData/EBlackboard.h"
@@ -25,8 +26,9 @@ public:
 	void Render(float dt) const override;
 
 private:
-
+	static constexpr size_t MAX_SLOTS = 5;
 	void CreateBlackboard();
+	void CreateExplorationGrid();
 
 
 	//Interface, used to request data from/perform actions with the AI Framework
@@ -56,6 +58,11 @@ private:
 	std::vector<ItemInfo>* m_pItemsInFoundHouse; // Used to store items in FOV for demo purposes
 	bool* m_pIsLooting = nullptr;
 	std::queue<Elite::Vector2>* m_SearchWaypoints; // Used for searching houses
+	std::array<ItemInfo, MAX_SLOTS>* m_pInventory;
+	std::vector<GridNode>* m_pGridNodes; // Used for exploration
+	int* m_pCurrentTarget;
+
+	Elite::Vector2 m_CellSize;
 };
 
 //ENTRY

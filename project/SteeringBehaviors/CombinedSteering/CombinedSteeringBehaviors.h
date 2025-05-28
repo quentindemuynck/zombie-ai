@@ -5,21 +5,24 @@
 
 class Flock;
 
+struct WeightedBehavior
+{
+	ISteeringBehavior* pBehavior = nullptr;
+	float weight = 0.f;
+
+	WeightedBehavior(ISteeringBehavior* const pBehavior, float weight) :
+		pBehavior(pBehavior),
+		weight(weight)
+	{
+	};
+};
+
 //****************
 //BLENDED STEERING
 class BlendedSteering final: public ISteeringBehavior
 {
 public:
-	struct WeightedBehavior
-	{
-		ISteeringBehavior* pBehavior = nullptr;
-		float weight = 0.f;
 
-		WeightedBehavior(ISteeringBehavior* const pBehavior, float weight) :
-			pBehavior(pBehavior),
-			weight(weight)
-		{};
-	};
 
 	BlendedSteering(const std::vector<WeightedBehavior>& weightedBehaviors);
 

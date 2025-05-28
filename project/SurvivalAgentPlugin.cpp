@@ -20,6 +20,9 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	m_pIsLooting = new bool(false); // Initialize the looting state
 	m_SearchWaypoints = new std::queue<Elite::Vector2>();
 	m_pItemsInFoundHouse = new std::vector<ItemInfo>();
+	m_pInventory = new std::array<ItemInfo, MAX_SLOTS>();
+	CreateExplorationGrid();
+	m_pCurrentTarget = new int(0);
 
 	CreateBlackboard();
 
@@ -42,19 +45,36 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 		new Elite::BehaviorAction(BT_Actions::ExitHouse)
 		});
 
+
+	auto* healSequence = new Elite::BehaviorSequence({
+		new Elite::BehaviorConditional(BT_Conditions::HealthBelowLowestHealthItem),
+		new Elite::BehaviorAction(BT_Actions::Heal)
+		});
+
+	auto* foodSequence = new Elite::BehaviorSequence({
+		new Elite::BehaviorConditional(BT_Conditions::EnergyBelowLowestEnergyItem),
+		new Elite::BehaviorAction(BT_Actions::Eat)
+		});
+
+	auto* itemUsageSelector = new Elite::BehaviorSelector({
+		healSequence,
+		foodSequence,
+		});
+
 	auto* survival = new Elite::BehaviorSelector({
-	houseSearch,
-	scanAndExplore
+		itemUsageSelector,
+		houseSearch,
+		scanAndExplore
 		});
 	//ROOT
 	auto* root = new Elite::BehaviorSequence({
 		new Elite::BehaviorAction(BT_Actions::UpdateFovData),
+		new Elite::BehaviorAction(BT_Actions::RemoveEmptyItmes),
 		survival
 		});
 
-
 	m_pBehaviorTree = new Elite::BehaviorTree(m_Blackboard, root);
-
+	
 	//Information for the leaderboards!
 	info.BotName = "Wanton";
 	info.Student_Name = "Quentin_Demuynck"; //No special characters allowed. Highscores won't work with special characters.
@@ -84,6 +104,9 @@ void SurvivalAgentPlugin::DllShutdown()
 	SAFE_DELETE(m_pIsLooting);
 	SAFE_DELETE(m_SearchWaypoints);
 	SAFE_DELETE(m_pItemsInFoundHouse);
+	SAFE_DELETE(m_pInventory);
+	SAFE_DELETE(m_pGridNodes);
+	SAFE_DELETE(m_pCurrentTarget);
 }
 
 //Called only once, during initialization. Only works in DEBUG Mode
@@ -301,6 +324,26 @@ void SurvivalAgentPlugin::Render(float dt) const
 		m_pInterface->Draw_SolidCircle(waypoint, .2f, { 0,0 }, { 1,0,0 });
 		copy.pop();
 	}
+
+	for (const auto& node : *m_pGridNodes)
+	{
+		const Elite::Vector2& C = node.center;
+		const float hx = m_CellSize.x * 0.5f;
+		const float hy = m_CellSize.y * 0.5f;
+
+		// 4 corners in (clockwise) order
+		Elite::Vector2 pts[4];
+		pts[0] = { C.x - hx, C.y - hy };  // bottom-left
+		pts[1] = { C.x + hx, C.y - hy };  // bottom-right
+		pts[2] = { C.x + hx, C.y + hy };  // top-right
+		pts[3] = { C.x - hx, C.y + hy };  // top-left
+
+		// draw it (e.g. red quad at depth = 0.5f)
+		m_pInterface->Draw_Polygon(pts,
+			4,
+			Elite::Vector3{ 1.0f, 0.0f, 0.0f },
+			0.5f);
+	}
 }
 
 void SurvivalAgentPlugin::CreateBlackboard()
@@ -316,6 +359,81 @@ void SurvivalAgentPlugin::CreateBlackboard()
 	m_Blackboard->AddData("IsLooting", m_pIsLooting);
 	m_Blackboard->AddData("SearchWaypoints", m_SearchWaypoints);
 	m_Blackboard->AddData("ItemsInFoundHouse", m_pItemsInFoundHouse);
+	m_Blackboard->AddData("Inventory", m_pInventory);
+	m_Blackboard->AddData("GridNodes", m_pGridNodes);
+	m_Blackboard->AddData("CurrentTarget", m_pCurrentTarget);
+}
+
+void SurvivalAgentPlugin::CreateExplorationGrid()
+{
+	// Create a grid of nodes for exploration (skipping a central "hole")
+	m_pGridNodes = new std::vector<GridNode>();
+
+	auto worldInfo = m_pInterface->World_GetInfo();
+
+	// World dimensions (full extents)
+	Elite::Vector2 worldSize = worldInfo.Dimensions;
+	worldSize.x /= 2.0f;
+	worldSize.y /= 2.3f; // Use half dimensions for easier calculations
+
+	constexpr int rows = 20;
+	constexpr int columns = 20;
+
+	// Clear & reserve
+	m_pGridNodes->clear();
+	m_pGridNodes->reserve(rows * columns);
+
+	// Compute cell size
+	Elite::Vector2 cellSize{
+		worldSize.x / static_cast<float>(columns),
+		worldSize.y / static_cast<float>(rows)
+	};
+
+	m_CellSize = cellSize; // Store cell size for later use
+
+	// Define size of the "hole" in the center (number of rows/columns to skip)
+	constexpr int holeRows = 6;
+	constexpr int holeColumns = 6;
+
+	// Compute center indices
+	int centerRow = rows / 2;
+	int centerCol = columns / 2;
+
+	// Compute hole bounds (inclusive)
+	int rowMin = centerRow - holeRows / 2;
+	int rowMax = centerRow + holeRows / 2 - 1;
+	int colMin = centerCol - holeColumns / 2;
+	int colMax = centerCol + holeColumns / 2 - 1;
+
+	// Compute bottom-left corner of world
+	Elite::Vector2 center = worldInfo.Center;
+	center.y -= 50.0f; // Adjust center to match the bottom-left corner of the world
+	Elite::Vector2 bottomLeft = center  - (worldSize * 0.5f);
+
+	for (int row = 0; row < rows; ++row)
+	{
+		for (int col = 0; col < columns; ++col)
+		{
+			// Skip cells inside the central hole
+			if (row >= rowMin && row <= rowMax && col >= colMin && col <= colMax)
+				continue;
+
+			GridNode node;
+			node.row = row;
+			node.column = col;
+			node.size = cellSize; // Set the size of the node
+
+			// Compute world-space center for this cell
+			node.center = {
+				bottomLeft.x + (col + 0.5f) * cellSize.x,
+				bottomLeft.y + (row + 0.5f) * cellSize.y
+			};
+
+			m_pGridNodes->push_back(node);
+		}
+	}
+
+
 }
 
 

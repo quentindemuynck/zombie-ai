@@ -16,7 +16,7 @@ SteeringPlugin_Output BlendedSteering::CalculateSteering(float deltaT, Elite::Bl
 	float totalWeight = 0.f;
 
 
-	for (const BlendedSteering::WeightedBehavior& behavior : m_WeightedBehaviors)
+	for (const WeightedBehavior& behavior : m_WeightedBehaviors)
 	{
 		const SteeringPlugin_Output steering = behavior.pBehavior->CalculateSteering(deltaT, blackboard);
 		blendedSteering.LinearVelocity += steering.LinearVelocity * behavior.weight;
