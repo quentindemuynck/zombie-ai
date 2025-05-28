@@ -19,6 +19,10 @@
 #include "../project/SteeringBehaviors/Steering/SteeringBehaviors.h"
 #include "../project/SteeringBehaviors/CombinedSteering/CombinedSteeringBehaviors.h"
 #include "../project/DecisionMaking/BehaviourHelpers.h"
+#undef max
+#include <algorithm>  // for std::max
+#include <cmath> 
+#define NOMINMAX
 
 //-----------------------------------------------------------------
 // Behaviors
@@ -144,7 +148,7 @@ namespace BT_Actions
 		const auto& agentPos = pInterface->Agent_GetInfo().Position;
 		int     bestIdx = -1;
 		float   bestDistSqr = FLT_MAX;
-
+		bool alreadyChosen = false;
 		//Prioritize nodes next to houses
 		for (int i = 0; i < (int)pGridNodes->size(); ++i)
 		{
@@ -160,19 +164,26 @@ namespace BT_Actions
 			}
 		}
 
+		if ((*pGridNodes)[*pCurrentTarget].isNextToHouse && !(*pGridNodes)[*pCurrentTarget].visited)
+		{
+			bestIdx = *pCurrentTarget; // If the current target is next to a house, prioritize it
+			alreadyChosen = true;
+		}
+
 		if (bestIdx != -1)
 		{
 			Seek seek;
+			alreadyChosen = true; // We have a target to seek
 			TargetData td;
 			td.Position = pInterface->NavMesh_GetClosestPathPoint((*pGridNodes)[bestIdx].center);
 			seek.SetTarget(td);
-
+			*pCurrentTarget = bestIdx; // Update the current target to the best node found
 			*pSteeringOutput = seek.CalculateSteering(*pDeltaTime, pBlackboard);
-			return Elite::BehaviorState::Running;
 		}
 
 		Wander wander;
-		*pSteeringOutput = wander.CalculateSteering(*pDeltaTime, pBlackboard);
+		if (!alreadyChosen)
+			*pSteeringOutput = wander.CalculateSteering(*pDeltaTime, pBlackboard);
 
 		Elite::Vector2 pos = pInterface->Agent_GetInfo().Position;
 		GridNode node;
@@ -184,7 +195,7 @@ namespace BT_Actions
 
 		float dstSquared = Elite::DistanceSquared(pGridNodes->at(*pCurrentTarget).center, pInterface->Agent_GetInfo().Position);
 		int tagetIdx;
-		if (!pGridNodes->at(*pCurrentTarget).visited && dstSquared < maxDistanceSquared)
+		if (!pGridNodes->at(*pCurrentTarget).visited && dstSquared < maxDistanceSquared && !alreadyChosen)
 		{
 			TargetData targetData;
 			targetData.Position = pInterface->NavMesh_GetClosestPathPoint(pGridNodes->at(*pCurrentTarget).center); // Set the target position to the center of the node
@@ -196,7 +207,7 @@ namespace BT_Actions
 			BlendedSteering blendedSteering({ *weightedSeek, *weightedWander });
 			*pSteeringOutput = blendedSteering.CalculateSteering(*pDeltaTime, pBlackboard);
 		}
-		else if (GetClosestUnvisitedNode(pos, pGridNodes, node, tagetIdx))
+		else if (GetClosestUnvisitedNode(pos, pGridNodes, node, tagetIdx) && !alreadyChosen)
 		{
 			*pCurrentTarget = tagetIdx; // Update the current target to the closest unvisited node
 			TargetData targetData;
@@ -210,7 +221,7 @@ namespace BT_Actions
 			*pSteeringOutput = blendedSteering.CalculateSteering(*pDeltaTime ,pBlackboard);
 		}
 
-		if (pInterface->Agent_GetInfo().Stamina >= 7.f && !isRegenningStamina)
+		if (pInterface->Agent_GetInfo().Stamina >= 4.f && !isRegenningStamina)
 		{
 			pSteeringOutput->RunMode = true;
 			pSteeringOutput->LinearVelocity.Normalize();
@@ -449,53 +460,59 @@ namespace BT_Actions
 		return Elite::BehaviorState::Running; 
 	}
 
-
-	static std::queue<Elite::Vector2> GenerateSearchWaypoints(const HouseInfo& house, float spacing = 19.f)
+	
+	static std::queue<Elite::Vector2> GenerateSearchWaypoints(
+		const HouseInfo& house,
+		float spacing = 19.f,
+		float wallThickness = 5.f)
 	{
 		std::queue<Elite::Vector2> waypoints;
-		const Elite::Vector2& c = house.Center;
-		float halfX = house.Size.x * 0.5f;
-		float halfY = house.Size.y * 0.5f;
+		const auto& c = house.Center;
+		const float halfX = house.Size.x * 0.5f;
+		const float halfY = house.Size.y * 0.5f;
 
-		float minX = c.x - halfX + spacing * 0.5f;
-		float maxX = c.x + halfX - spacing * 0.5f;
-		float minY = c.y - halfY + spacing * 0.5f;
-		float maxY = c.y + halfY - spacing * 0.5f;
+		// 1) inset by wall thickness
+		const float innerHalfX = std::max(0.f, halfX - wallThickness);
+		const float innerHalfY = std::max(0.f, halfY - wallThickness);
+		const float innerW = innerHalfX * 2.f;
+		const float innerH = innerHalfY * 2.f;
 
-		bool narrowX = (house.Size.x <= spacing);
-		bool narrowY = (house.Size.y <= spacing);
+		// 2) how many points at exactly `spacing` apart?
+		int cols = static_cast<int>(std::floor(innerW / spacing)) + 1;
+		int rows = static_cast<int>(std::floor(innerH / spacing)) + 1;
+		cols = std::max(1, cols);
+		rows = std::max(1, rows);
 
-		std::vector<float> xs;
-		if (narrowX)
-			xs.push_back(c.x);
-		else
-			for (float x = minX; x <= maxX; x += spacing)
-				xs.push_back(x);
+		// 3) build the x/y arrays, centered on c
+		std::vector<float> xs(cols), ys(rows);
+		// if cols==1, startX = c.x
+		float startX = c.x - spacing * float(cols - 1) * 0.5f;
+		float startY = c.y - spacing * float(rows - 1) * 0.5f;
 
-		std::vector<float> ys;
-		if (narrowY)
-			ys.push_back(c.y);
-		else
-			for (float y = minY; y <= maxY; y += spacing)
-				ys.push_back(y);
+		for (int i = 0; i < cols; ++i)
+			xs[i] = startX + spacing * float(i);
+		for (int j = 0; j < rows; ++j)
+			ys[j] = startY + spacing * float(j);
 
-		for (size_t ix = 0; ix < xs.size(); ++ix)
+		// 4) snake through in an S-pattern
+		for (int i = 0; i < cols; ++i)
 		{
-			bool reverse = (ix % 2) == 1;
+			bool reverse = (i & 1) != 0;
 			if (!reverse)
 			{
 				for (float y : ys)
-					waypoints.push({ xs[ix], y });
+					waypoints.push({ xs[i], y });
 			}
 			else
 			{
 				for (auto it = ys.rbegin(); it != ys.rend(); ++it)
-					waypoints.push({ xs[ix], *it });
+					waypoints.push({ xs[i], *it });
 			}
 		}
 
 		return waypoints;
 	}
+
 
 	Elite::BehaviorState SearchHouse(Elite::Blackboard* const pBlackboard)
 	{
@@ -1040,11 +1057,11 @@ namespace BT_Actions
 				float maxAngleDiff = Elite::ToRadians(5.0f);
 				if (itemToUse.Type == eItemType::PISTOL)
 				{
-					minRange = 0.0f; maxRange = pInterface->Agent_GetInfo().FOV_Range *0.80;
+					minRange = 0.0f; maxRange = pInterface->Agent_GetInfo().FOV_Range *0.75;
 				}
 				else  // shotgun
 				{
-					minRange = pInterface->Agent_GetInfo().FOV_Range * 0.25;
+					minRange = 0.0f; maxRange = pInterface->Agent_GetInfo().FOV_Range * 0.25f;
 					maxAngleDiff = Elite::ToRadians(20.0f); // wider angle for shotgun
 				}
 
@@ -1073,7 +1090,7 @@ namespace BT_Actions
 
 				Seek seek;
 				TargetData td{};
-				td.Position = aimPos - dir * maxRange;
+				td.Position = aimPos - dir * maxRange * 0.90;
 				seek.SetTarget(td);
 
 				Face face;
@@ -1110,6 +1127,88 @@ namespace BT_Actions
 
 		return Elite::BehaviorState::Failure;
 
+	}
+
+	Elite::BehaviorState EscapePurgeZone(Elite::Blackboard* pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		SteeringPlugin_Output* pSteeringOutput{ nullptr };
+		std::array<ItemInfo, 5 >* pInventory{ nullptr };
+		bool* pIsFleeing{ nullptr };
+		float* pDeltaTime{ nullptr };
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("SteeringOutput", pSteeringOutput);
+		pBlackboard->GetData("DeltaTime", pDeltaTime);
+		pBlackboard->GetData("Inventory", pInventory);
+		pBlackboard->GetData("IsFleeingToHouse", pIsFleeing);
+
+		assert(pInterface && "Interface not set in blackboard");
+		assert(pSteeringOutput && "SteeringOutput not set in blackboard");
+		assert(pDeltaTime && "DeltaTime not set in blackboard");
+
+		auto purgeZones = pInterface->GetPurgeZonesInFOV();
+
+		if (purgeZones.empty())
+		{
+			return Elite::BehaviorState::Failure; // No purge zones in FOV, nothing to escape from
+		}
+
+		constexpr float kExtraSafety = 10.f;
+
+		const auto& agentPos = pInterface->Agent_GetInfo().Position;
+		int  escapeZoneIdx = -1;
+		float maxPenetration = 0.f;
+
+		for (int i = 0; i < (int)purgeZones.size(); ++i)
+		{
+			const auto& zone = purgeZones[i];
+			float distToCenter = Elite::Distance(agentPos, zone.Center);
+			float penetration = zone.Radius - distToCenter;
+			if (penetration > maxPenetration)
+			{
+				maxPenetration = penetration;
+				escapeZoneIdx = i;
+			}
+		}
+
+		if (escapeZoneIdx >= 0)
+		{
+			const auto& zone = purgeZones[escapeZoneIdx];
+
+			Elite::Vector2 dir = agentPos - zone.Center;
+			if (dir.MagnitudeSquared() < 1e-6f)
+				dir = Elite::Vector2{ 1,0 };
+			dir.Normalize();
+
+			float safeDist = zone.Radius + kExtraSafety;
+			Elite::Vector2 rawTarget = zone.Center + dir * safeDist;
+
+			Elite::Vector2 escapePoint =
+				pInterface->NavMesh_GetClosestPathPoint(rawTarget);
+
+			Seek seek;
+			TargetData td;
+			td.Position = escapePoint;
+			seek.SetTarget(td);
+			*pSteeringOutput = seek.CalculateSteering(*pDeltaTime, pBlackboard);
+
+			const float stamina = pInterface->Agent_GetInfo().Stamina;
+			if (stamina > 1.f && !isRegenningStamina)
+			{
+				pSteeringOutput->RunMode = true;
+			}
+			else if (stamina >= 10.f)
+			{
+				isRegenningStamina = false;
+			}
+			else
+			{
+				isRegenningStamina = true;
+			}
+
+			return Elite::BehaviorState::Running;
+		}
 	}
 }
 
@@ -1237,6 +1336,19 @@ namespace BT_Conditions
 			return true; // Enemies are in FOV
 		}
 		return false; // No enemies in FOV
+	}
+
+	bool IsPurgeZoneInFov(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		pBlackboard->GetData("Interface", pInterface);
+		assert(pInterface && "Interface not set in blackboard");
+		FOVStats fovStats = pInterface->FOV_GetStats();
+		if (fovStats.NumPurgeZones > 0)
+		{
+			return true; // Purge zone is in FOV
+		}
+		return false; // No purge zone in FOV
 	}
 
 }

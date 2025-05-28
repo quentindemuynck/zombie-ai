@@ -88,9 +88,15 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 			})
 		});
 
+	auto* escapePurgeZone = new Elite::BehaviorSequence({
+		new Elite::BehaviorConditional(BT_Conditions::IsPurgeZoneInFov),
+		new Elite::BehaviorAction(BT_Actions::EscapePurgeZone)
+		});
+
 	auto* survival = new Elite::BehaviorSelector({
 		itemUsageSelector,
-		itemPickupSequence,
+		itemPickupSequence, // Placed this before escaping the purge zone I like it risky :)
+		escapePurgeZone,
 		fleeSequence,
 		attackSequence,
 		houseSearch,
@@ -427,8 +433,8 @@ void SurvivalAgentPlugin::CreateExplorationGrid()
 	worldSize.x /= 1.6f;
 	worldSize.y /= 1.6f; 
 
-	constexpr int rows = 16;
-	constexpr int columns = 16;
+	constexpr int rows = 18;
+	constexpr int columns = 18;
 	m_GridSize->x = static_cast<float>(columns);
 	m_GridSize->y = static_cast<float>(rows);
 
