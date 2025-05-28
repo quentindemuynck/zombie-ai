@@ -24,7 +24,10 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	m_pIsFleeingToHouse = new bool(false); // Initialize fleeing state
 	m_pIsNewHouse = new bool(false); // Initialize new house state
 	m_CellSize = new Elite::Vector2; // Set the cell size for the exploration grid
-	m_GridSize = new Elite::Vector2(16.f, 16.f); 
+	m_GridSize = new Elite::Vector2(16.f, 16.f);
+	m_pLootHouseMilestones = new std::array<bool, 4>{ false, false, false, false };
+	m_pWasBitten = new bool(false);
+	m_pBittenTimeAgo = new float(0.f); // Initialize bitten time ago
 
 	CreateExplorationGrid();
 	m_pCurrentTarget = new int(0);
@@ -77,6 +80,11 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 		new Elite::BehaviorAction(BT_Actions::Attack)
 		});
 
+	auto* biteScan = new Elite::BehaviorSequence({
+	new Elite::BehaviorConditional(BT_Conditions::WasBitten),
+	new Elite::BehaviorAction(BT_Actions::ScanForEnemy)
+		});
+
 	auto* attackSequence = new Elite::BehaviorSequence
 	(
 {
@@ -95,10 +103,11 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 
 	auto* survival = new Elite::BehaviorSelector({
 		itemUsageSelector,
-		itemPickupSequence, // Placed this before escaping the purge zone I like it risky :)
 		escapePurgeZone,
+		biteScan,
 		fleeSequence,
 		attackSequence,
+		itemPickupSequence, 
 		houseSearch,
 		scanAndExplore
 		});
@@ -107,6 +116,7 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	auto* root = new Elite::BehaviorSequence({
 		new Elite::BehaviorAction(BT_Actions::UpdateFovData),
 		new Elite::BehaviorAction(BT_Actions::RemoveEmptyItmes),
+		new Elite::BehaviorAction(BT_Actions::CheckIfUnlootHouses),
 		survival
 		});
 
@@ -148,6 +158,9 @@ void SurvivalAgentPlugin::DllShutdown()
 	SAFE_DELETE(m_CellSize);
 	SAFE_DELETE(m_pIsNewHouse);
 	SAFE_DELETE(m_GridSize);
+	SAFE_DELETE(m_pLootHouseMilestones);
+	SAFE_DELETE(m_pWasBitten);
+	SAFE_DELETE(m_pBittenTimeAgo);
 }
 
 //Called only once, during initialization. Only works in DEBUG Mode
@@ -244,109 +257,11 @@ SteeringPlugin_Output SurvivalAgentPlugin::UpdateSteering(float dt)
 	*m_SteeringOutput = SteeringPlugin_Output();
 	*m_pDeltaTime = dt;
 	*m_pScanTimer += dt; //Update the scan timer
+	*m_pBittenTimeAgo += dt; //Update the bitten time ago timer
 	for (auto& houseTimer : *m_pLootedHousesTimers)
 	{
 		houseTimer.first += dt; //Update the looted house timers
 	}
-
-	//Use the Interface (IAssignmentInterface) to 'interface' with the AI_Framework
-	auto agentInfo = m_pInterface->Agent_GetInfo();
-
-
-	//Use the navmesh to calculate the next navmesh point
-	//auto nextTargetPos = m_pInterface->NavMesh_GetClosestPathPoint(checkpointLocation);
-
-	//OR, Use the mouse target
-	auto nextTargetPos = m_pInterface->NavMesh_GetClosestPathPoint(m_Target);
-
-	//FOV USAGE DEMO
-	//===============
-
-	//FOV stats = CHEAP! info about the FOV
-	FOVStats stats = m_pInterface->FOV_GetStats();
-
-	//FOV data (snapshot of the FOV of the current frame) = EXPENSIVE! returns a new vector for every call
-	auto vHousesInFOV = m_pInterface->GetHousesInFOV();
-	auto vEnemiesInFOV = m_pInterface->GetEnemiesInFOV();
-	auto vItemsInFOV = m_pInterface->GetItemsInFOV();
-	auto vPurgezonesInFOV = m_pInterface->GetPurgeZonesInFOV();
-
-	//for (auto& zoneInfo : vPurgezonesInFOV)
-	//{
-	//	std::cout << "Purge Zone in FOV:" << zoneInfo.Center.x << ", "<< zoneInfo.Center.y << "---Radius: "<< zoneInfo.Radius << std::endl;
-	//}
-
-	//for (auto& enemyInfo : vEnemiesInFOV)
-	//{
-	//	std::cout << "Enemy in FOV:" << enemyInfo.Location.x << ", " << enemyInfo.Location.y << "---Health: " << enemyInfo.Health << std::endl;
-	//}
-
-	//for (auto& item : vItemsInFOV)
-	//{
-	//	std::cout << "Item in FOV:" << item.Location.x << ", " << item.Location.y << "---Value: " << item.Value << std::endl;	
-	//}
-
-	//INVENTORY USAGE DEMO
-	//********************
-
-	if (m_GrabItem)
-	{
-		ItemInfo item;
-		//Item_Grab > When DebugParams.AutoGrabClosestItem is TRUE, the Item_Grab function returns the closest item in range
-		//Keep in mind that DebugParams are only used for debugging purposes, by default this flag is FALSE
-		//Otherwise, use GetEntitiesInFOV() to retrieve a vector of all entities in the FOV (EntityInfo)
-		//Item_Grab gives you the ItemInfo back, based on the passed EntityHash (retrieved by GetEntitiesInFOV)
-		if (m_pInterface->GrabNearestItem(item))
-		{
-			//Once grabbed, you can add it to a specific inventory slot
-			//Slot must be empty
-			m_pInterface->Inventory_AddItem(m_InventorySlot, item);
-		}
-	}
-
-	if (m_UseItem)
-	{
-		//Use an item (make sure there is an item at the given inventory slot)
-		m_pInterface->Inventory_UseItem(m_InventorySlot);
-	}
-
-	if (m_RemoveItem)
-	{
-		//Remove an item from a inventory slot
-		m_pInterface->Inventory_RemoveItem(m_InventorySlot);
-	}
-
-	if (m_DestroyItemsInFOV)
-	{
-		for (auto& item : vItemsInFOV)
-		{
-			m_pInterface->DestroyItem(item);
-		}
-	}
-
-	//Simple Seek Behaviour (towards Target)
-	m_SteeringOutput->LinearVelocity = nextTargetPos - agentInfo.Position; //Desired Velocity
-	m_SteeringOutput->LinearVelocity.Normalize(); //Normalize Desired Velocity
-	m_SteeringOutput->LinearVelocity *= agentInfo.MaxLinearSpeed; //Rescale to Max Speed
-
-	if (Distance(nextTargetPos, agentInfo.Position) < 2.f)
-	{
-		m_SteeringOutput->LinearVelocity = Elite::ZeroVector2;
-	}
-
-	//steering.AngularVelocity = m_AngSpeed; //Rotate your character to inspect the world while walking
-
-	m_SteeringOutput->AutoOrient = true; //Setting AutoOrient to true overrides the AngularVelocity
-	m_SteeringOutput->RunMode = m_CanRun; //If RunMode is True > MaxLinearSpeed is increased for a limited time (until your stamina runs out)
-
-	//SteeringPlugin_Output is works the exact same way a SteeringBehaviour output
-
-	//@End (Demo Purposes)
-
-	m_GrabItem = false; //Reset State
-	m_UseItem = false;
-	m_RemoveItem = false;
-	m_DestroyItemsInFOV = false;
 
 	m_pBehaviorTree->Update(dt); //Update the Behavior Tree
 
@@ -419,6 +334,9 @@ void SurvivalAgentPlugin::CreateBlackboard()
 	m_Blackboard->AddData("IsNewHouse", m_pIsNewHouse);
 	m_Blackboard->AddData("CellSize", m_CellSize);
 	m_Blackboard->AddData("GridSize", m_GridSize);
+	m_Blackboard->AddData("LootHouseMilestones", m_pLootHouseMilestones);
+	m_Blackboard->AddData("WasBitten", m_pWasBitten);
+	m_Blackboard->AddData("BittenTimeAgo", m_pBittenTimeAgo);
 }
 
 void SurvivalAgentPlugin::CreateExplorationGrid()

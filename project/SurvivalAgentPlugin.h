@@ -63,6 +63,10 @@ private:
 	int* m_pCurrentTarget;
 	bool* m_pIsFleeingToHouse;
 	bool* m_pIsNewHouse;
+	std::array<bool, 4>* m_pLootHouseMilestones; // Used for searching houses
+	bool* m_pWasBitten;
+	float* m_pBittenTimeAgo;
+
 
 	Elite::Vector2* m_CellSize;
 	Elite::Vector2* m_GridSize;

@@ -121,6 +121,51 @@ namespace BT_Actions
 		return Elite::BehaviorState::Success; 
 	}
 
+	Elite::BehaviorState CheckIfUnlootHouses(Elite::Blackboard* const pBlackboard)
+	{
+		int* pCurrentTarget{ nullptr };
+		std::array<bool, 4>* pLootHouseMilestones{ nullptr };
+		std::vector<std::pair<float, HouseInfo>>* pLootedHousesTimers;
+		std::vector<GridNode>* pGridNodes{ nullptr };
+
+		pBlackboard->GetData("CurrentTarget", pCurrentTarget);
+		pBlackboard->GetData("LootHouseMilestones", pLootHouseMilestones);
+		pBlackboard->GetData("LootedHousesTimers", pLootedHousesTimers);
+		pBlackboard->GetData("GridNodes", pGridNodes);
+
+		assert(pCurrentTarget && "CurrentTarget not set in blackboard");
+		assert(pLootHouseMilestones && "LootHouseMilestones not set in blackboard");
+		assert(pLootedHousesTimers && "LootedHousesTimers not set in blackboard");
+		assert(pGridNodes && "GridNodes not set in blackboard");
+
+		// After each milestone reset visited houses loot states
+		std::array<int, 4>milesetones{
+			8, 
+			14, 
+			18, 
+			20  
+		};
+
+
+		for (int i = 0; i < pLootHouseMilestones->size() - 1; ++i)
+		{
+			if (pLootedHousesTimers->size() >= milesetones.at(i) && !pLootHouseMilestones->at(i) && pGridNodes->at(*pCurrentTarget).isNextToHouse)
+			{
+				pLootHouseMilestones->at(i) = true;
+				ResetOldestLootedHouses(pLootedHousesTimers, milesetones.at(i) / 2);
+				std::cout << "Milestone " << milesetones.at(i) << " reached. Resetting visited states." << std::endl;
+			}
+		}
+
+		if (pLootedHousesTimers->size() >= milesetones.at(3))
+		{
+			pLootHouseMilestones->at(3) = true;
+			ResetOldestLootedHouses(pLootedHousesTimers, 6);
+		}
+		//Always succeed
+		return Elite::BehaviorState::Success;
+	}
+
 	Elite::BehaviorState Explore(Elite::Blackboard* const pBlackboard)
 	{
 		IExamInterface* pInterface{ nullptr };
@@ -183,7 +228,7 @@ namespace BT_Actions
 
 		Wander wander;
 		if (!alreadyChosen)
-			*pSteeringOutput = wander.CalculateSteering(*pDeltaTime, pBlackboard);
+			pSteeringOutput->LinearVelocity = wander.CalculateSteering(*pDeltaTime, pBlackboard).LinearVelocity;
 
 		Elite::Vector2 pos = pInterface->Agent_GetInfo().Position;
 		GridNode node;
@@ -1154,7 +1199,7 @@ namespace BT_Actions
 			return Elite::BehaviorState::Failure; // No purge zones in FOV, nothing to escape from
 		}
 
-		constexpr float kExtraSafety = 10.f;
+		constexpr float kExtraSafety = 20.f;
 
 		const auto& agentPos = pInterface->Agent_GetInfo().Position;
 		int  escapeZoneIdx = -1;
@@ -1209,6 +1254,54 @@ namespace BT_Actions
 
 			return Elite::BehaviorState::Running;
 		}
+	}
+
+	Elite::BehaviorState ScanForEnemy(Elite::Blackboard* bb)
+	{
+		IExamInterface* iface{ nullptr };
+		SteeringPlugin_Output* out{ nullptr };
+		float* dt{ nullptr };
+		float* scanTimer = nullptr;
+		bool* wasBitten = nullptr;
+
+		bb->GetData("Interface", iface);
+		bb->GetData("SteeringOutput", out);
+		bb->GetData("DeltaTime", dt);
+		bb->GetData("ScanTimer", scanTimer);
+		bb->GetData("WasBitten", wasBitten);
+
+		assert(scanTimer && "ScanTimer not set in blackboard");
+		assert(wasBitten && "WasBitten not set in blackboard");
+		assert(iface && "Interface not set in blackboard");
+		assert(out && "SteeringOutput not set in blackboard");
+		assert(dt && "DeltaTime not set in blackboard");
+
+
+		if (iface->Agent_GetInfo().WasBitten)
+		{
+			*wasBitten = true; // Set bitten state to true
+			*scanTimer = 0.f; // Reset scan timer
+		}
+
+		// If an enemy is now in FOV, we’re done
+		if (iface->FOV_GetStats().NumEnemies > 0)
+		{
+			*scanTimer = 0.f; // Reset scan timer
+			*wasBitten = false; // Reset bitten state
+			return Elite::BehaviorState::Success;
+		}
+		else if (*scanTimer >= 2.0f)
+		{
+			*scanTimer = 0.f; // Reset scan timer
+			*wasBitten = false; // Reset bitten state
+			return Elite::BehaviorState::Failure; // Scan timer exceeded, no enemies found
+		}
+
+
+		// Otherwise spin full speed
+		out->AutoOrient = false;
+		out->AngularVelocity = iface->Agent_GetInfo().MaxAngularSpeed;
+		return Elite::BehaviorState::Running;
 	}
 }
 
@@ -1349,6 +1442,20 @@ namespace BT_Conditions
 			return true; // Purge zone is in FOV
 		}
 		return false; // No purge zone in FOV
+	}
+
+	bool WasBitten(Elite::Blackboard* bb)
+	{
+		IExamInterface* iface = nullptr;
+		bool* pWasBitten = nullptr;
+
+		bb->GetData("Interface", iface);
+		bb->GetData("WasBitten", pWasBitten);
+
+		assert(pWasBitten && "WasBitten not set in blackboard");
+		assert(iface && "Interface not set in blackboard");
+
+		return iface->Agent_GetInfo().WasBitten || *pWasBitten;
 	}
 
 }

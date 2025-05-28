@@ -290,5 +290,25 @@ bool SelectBestFitWeapon(
 	return true;
 }
 
+void ResetOldestLootedHouses(
+	std::vector<std::pair<float, HouseInfo>>* pLootedHousesTimers,
+	int amountToReset = 3)
+{
+	if (pLootedHousesTimers->empty())
+		return;  // nothing to reset
 
+	std::sort(
+		pLootedHousesTimers->begin(),
+		pLootedHousesTimers->end(),
+		[](auto const& a, auto const& b) {
+			return a.first > b.first;
+		}
+	);
+	int count = std::min<int>(amountToReset, pLootedHousesTimers->size());
+
+	for (int i = 0; i < count; ++i)
+	{
+		(*pLootedHousesTimers)[i].first = FLT_MAX;
+	}
+}
 
