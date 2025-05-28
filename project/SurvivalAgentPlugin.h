@@ -62,8 +62,10 @@ private:
 	std::vector<GridNode>* m_pGridNodes; // Used for exploration
 	int* m_pCurrentTarget;
 	bool* m_pIsFleeingToHouse;
+	bool* m_pIsNewHouse;
 
-	Elite::Vector2 m_CellSize;
+	Elite::Vector2* m_CellSize;
+	Elite::Vector2* m_GridSize;
 };
 
 //ENTRY

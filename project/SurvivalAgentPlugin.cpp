@@ -22,6 +22,10 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	m_pItemsInFoundHouse = new std::vector<ItemInfo>();
 	m_pInventory = new std::array<ItemInfo, MAX_SLOTS>();
 	m_pIsFleeingToHouse = new bool(false); // Initialize fleeing state
+	m_pIsNewHouse = new bool(false); // Initialize new house state
+	m_CellSize = new Elite::Vector2; // Set the cell size for the exploration grid
+	m_GridSize = new Elite::Vector2(16.f, 16.f); 
+
 	CreateExplorationGrid();
 	m_pCurrentTarget = new int(0);
 
@@ -69,7 +73,8 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 
 	auto* fleeSequence = new Elite::BehaviorSequence({
 		new Elite::BehaviorConditional(BT_Conditions::IsAvailableHealthBelowThreshold),
-		new Elite::BehaviorAction(BT_Actions::FleeToNearestHouse)
+		new Elite::BehaviorAction(BT_Actions::FleeToNearestHouse),
+		new Elite::BehaviorAction(BT_Actions::Attack)
 		});
 
 	auto* attackSequence = new Elite::BehaviorSequence
@@ -134,6 +139,9 @@ void SurvivalAgentPlugin::DllShutdown()
 	SAFE_DELETE(m_pGridNodes);
 	SAFE_DELETE(m_pCurrentTarget);
 	SAFE_DELETE(m_pIsFleeingToHouse);
+	SAFE_DELETE(m_CellSize);
+	SAFE_DELETE(m_pIsNewHouse);
+	SAFE_DELETE(m_GridSize);
 }
 
 //Called only once, during initialization. Only works in DEBUG Mode
@@ -356,8 +364,8 @@ void SurvivalAgentPlugin::Render(float dt) const
 	for (const auto& node : *m_pGridNodes)
 	{
 		const Elite::Vector2& C = node.center;
-		const float hx = m_CellSize.x * 0.5f;
-		const float hy = m_CellSize.y * 0.5f;
+		const float hx = m_CellSize->x * 0.5f;
+		const float hy = m_CellSize->y * 0.5f;
 
 		// 4 corners in (clockwise) order
 		Elite::Vector2 pts[4];
@@ -366,10 +374,21 @@ void SurvivalAgentPlugin::Render(float dt) const
 		pts[2] = { C.x + hx, C.y + hy };  // top-right
 		pts[3] = { C.x - hx, C.y + hy };  // top-left
 
+		Elite::Vector3 color{ 1.0f, 0.0f, 0.0f }; // Red for unvisited nodes
+		if (node.isNextToHouse)
+		{
+			color = { 0.0f, 0.0f, 1.0f }; // Blue for house nodes
+		}
+		if (node.visited)
+		{
+			color = { 0.0f, 1.0f, 0.0f }; // Green for visited nodes
+		}
+		
+
 		// draw it (e.g. red quad at depth = 0.5f)
 		m_pInterface->Draw_Polygon(pts,
 			4,
-			Elite::Vector3{ 1.0f, 0.0f, 0.0f },
+			color,
 			0.5f);
 	}
 }
@@ -391,6 +410,9 @@ void SurvivalAgentPlugin::CreateBlackboard()
 	m_Blackboard->AddData("GridNodes", m_pGridNodes);
 	m_Blackboard->AddData("CurrentTarget", m_pCurrentTarget);
 	m_Blackboard->AddData("IsFleeingToHouse", m_pIsFleeingToHouse);
+	m_Blackboard->AddData("IsNewHouse", m_pIsNewHouse);
+	m_Blackboard->AddData("CellSize", m_CellSize);
+	m_Blackboard->AddData("GridSize", m_GridSize);
 }
 
 void SurvivalAgentPlugin::CreateExplorationGrid()
@@ -407,6 +429,8 @@ void SurvivalAgentPlugin::CreateExplorationGrid()
 
 	constexpr int rows = 16;
 	constexpr int columns = 16;
+	m_GridSize->x = static_cast<float>(columns);
+	m_GridSize->y = static_cast<float>(rows);
 
 	// Clear & reserve
 	m_pGridNodes->clear();
@@ -418,11 +442,11 @@ void SurvivalAgentPlugin::CreateExplorationGrid()
 		worldSize.y / static_cast<float>(rows)
 	};
 
-	m_CellSize = cellSize; // Store cell size for later use
+	*m_CellSize = cellSize; // Store cell size for later use
 
 	// Define size of the "hole" in the center (number of rows/columns to skip)
-	constexpr int holeRows = 2;
-	constexpr int holeColumns = 2;
+	constexpr int holeRows = 0;
+	constexpr int holeColumns = 0;
 
 	// Compute center indices
 	int centerRow = rows / 2;

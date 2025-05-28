@@ -36,15 +36,20 @@ namespace BT_Actions
 		IExamInterface* pInterface{ nullptr };
 		std::vector<HouseInfo>* pFoundHouses{ nullptr };
 		std::vector<GridNode>* pGridNodes{ nullptr };
+		Elite::Vector2* pGridSize{ nullptr };
+		
 
 		pBlackboard->GetData("Interface", pInterface);
 		pBlackboard->GetData("FoundHouses", pFoundHouses);
 		pBlackboard->GetData("GridNodes", pGridNodes);
+		pBlackboard->GetData("GridSize", pGridSize);
 
 
 		assert(pInterface && "Interface not set in blackboard");
 		assert(pFoundHouses && "FoundHouses not set in blackboard");
 		assert(pGridNodes && "GridNodes not set in blackboard");
+		assert(pGridSize && "GridSize not set in blackboard");
+
 
 
 
@@ -66,6 +71,33 @@ namespace BT_Actions
 				if (shouldAdd)
 				{
 					pFoundHouses->push_back(houseInFov);
+
+					GridNode houseCell;
+					int       houseIdx = -1;
+					if (GetNodeAtPosition(houseInFov.Center, pGridNodes, houseCell, houseIdx))
+					{
+						const int numCols = static_cast<int>(pGridSize->x);
+						const int numRows = static_cast<int>(pGridSize->y);
+
+						for (int dRow = -1; dRow <= 1; ++dRow)
+						{
+							for (int dCol = -1; dCol <= 1; ++dCol)
+							{
+								if (dRow == 0 && dCol == 0)
+									continue;
+
+								int nRow = houseCell.row + dRow;
+								int nCol = houseCell.column + dCol;
+
+								if (nRow < 0 || nRow >= numRows ||
+									nCol < 0 || nCol >= numCols)
+									continue;
+
+								int neighborIdx = nRow * numCols + nCol;
+								(*pGridNodes)[neighborIdx].isNextToHouse = true;
+							}
+						}
+					}
 				}
 			}
 		}
@@ -108,6 +140,36 @@ namespace BT_Actions
 		assert(pInventory && "Inventory not set in blackboard");
 		assert(pGridNodes && "GridNodes not set in blackboard");
 		assert(pCurrentTarget && "CurrentTarget not set in blackboard");
+
+		const auto& agentPos = pInterface->Agent_GetInfo().Position;
+		int     bestIdx = -1;
+		float   bestDistSqr = FLT_MAX;
+
+		//Prioritize nodes next to houses
+		for (int i = 0; i < (int)pGridNodes->size(); ++i)
+		{
+			const auto& node = (*pGridNodes)[i];
+			if (node.isNextToHouse && !node.visited)
+			{
+				float d2 = Elite::DistanceSquared(agentPos, node.center);
+				if (d2 < bestDistSqr)
+				{
+					bestDistSqr = d2;
+					bestIdx = i;
+				}
+			}
+		}
+
+		if (bestIdx != -1)
+		{
+			Seek seek;
+			TargetData td;
+			td.Position = pInterface->NavMesh_GetClosestPathPoint((*pGridNodes)[bestIdx].center);
+			seek.SetTarget(td);
+
+			*pSteeringOutput = seek.CalculateSteering(*pDeltaTime, pBlackboard);
+			return Elite::BehaviorState::Running;
+		}
 
 		Wander wander;
 		*pSteeringOutput = wander.CalculateSteering(*pDeltaTime, pBlackboard);
@@ -780,6 +842,11 @@ namespace BT_Actions
 			HouseInfo nearestHouse = {};
 			HouseInfo secondHouse = {};
 
+			if (pInterface->FOV_GetStats().NumEnemies ==0)
+			{
+				return Elite::BehaviorState::Failure; // No enemies in FOV, no need to flee
+			}
+
 			// Iterate once:
 			const auto& agentPos = pInterface->Agent_GetInfo().Position;
 			for (const auto& house : *pFoundHouses)
@@ -852,7 +919,7 @@ namespace BT_Actions
 			*pSteeringOutput = seek.CalculateSteering(*pDeltaTime, pBlackboard);
 		}
 
-		if (pInterface->Agent_GetInfo().Stamina >= 0.5f && !isRegenningStamina)
+		if (pInterface->Agent_GetInfo().Stamina >= 1.5f && !isRegenningStamina)
 		{
 			pSteeringOutput->RunMode = true;
 			pSteeringOutput->LinearVelocity.Normalize();
@@ -883,6 +950,7 @@ namespace BT_Actions
 		IExamInterface* pInterface{ nullptr };
 		SteeringPlugin_Output* pSteeringOutput{ nullptr };
 		std::array<ItemInfo, 5 >* pInventory{ nullptr };
+		bool* pIsFleeing{ nullptr };
 
 		float* pDeltaTime{ nullptr };
 
@@ -891,12 +959,15 @@ namespace BT_Actions
 		pBlackboard->GetData("SteeringOutput", pSteeringOutput);
 		pBlackboard->GetData("DeltaTime", pDeltaTime);
 		pBlackboard->GetData("Inventory", pInventory);
+		pBlackboard->GetData("IsFleeingToHouse", pIsFleeing);
+
 
 
 		assert(pInterface && "Interface not set in blackboard");
 		assert(pSteeringOutput && "SteeringOutput not set in blackboard");
 		assert(pDeltaTime && "DeltaTime not set in blackboard");
 		assert(pInventory && "Inventory not set in blackboard");
+		assert(pIsFleeing && "IsFleeing not set in blackboard");
 
 		if (!(pInterface->FOV_GetStats().NumEnemies > 0))
 			return Elite::BehaviorState::Failure; // Attack behavior is not implemented yet
@@ -966,13 +1037,15 @@ namespace BT_Actions
 
 				//  Ranges per weapon
 				float minRange, maxRange;
+				float maxAngleDiff = Elite::ToRadians(5.0f);
 				if (itemToUse.Type == eItemType::PISTOL)
 				{
-					minRange = 5.0f; maxRange = pInterface->Agent_GetInfo().FOV_Range *0.75;
+					minRange = 0.0f; maxRange = pInterface->Agent_GetInfo().FOV_Range *0.80;
 				}
 				else  // shotgun
 				{
 					minRange = pInterface->Agent_GetInfo().FOV_Range * 0.25;
+					maxAngleDiff = Elite::ToRadians(20.0f); // wider angle for shotgun
 				}
 
 				//  Compute distance & facing
@@ -986,7 +1059,6 @@ namespace BT_Actions
 				// Wrap the delta into 
 				float delta = angleToTarget - agentInfo.Orientation;
 				delta = std::atan2f(std::sinf(delta), std::cosf(delta));
-				const float maxAngleDiff = Elite::ToRadians(10.0f);  // or use your own deg?rad
 
 				bool inRange = dist >= minRange && dist <= maxRange;
 				bool facingOkay = std::fabs(delta) < maxAngleDiff;
@@ -995,14 +1067,13 @@ namespace BT_Actions
 				if (inRange && facingOkay)
 				{
 					pInterface->Inventory_UseItem(idxToUse);
-					return Elite::BehaviorState::Success;
+					return Elite::BehaviorState::Running;
 				}
 
 
-				float mid = (minRange + maxRange) * 0.5f;
 				Seek seek;
 				TargetData td{};
-				td.Position = aimPos - dir * mid;
+				td.Position = aimPos - dir * maxRange;
 				seek.SetTarget(td);
 
 				Face face;
@@ -1010,16 +1081,15 @@ namespace BT_Actions
 				td.LinearVelocity = aimVel;
 				face.SetTarget(td);
 				pSteeringOutput->AutoOrient = false;
-				WeightedBehavior weightedSeek{ &seek, 0.5f };
-				WeightedBehavior weightedFace{ &face, 0.5f };
-				BlendedSteering blendedSteering({ weightedSeek, weightedFace });
 
-				*pSteeringOutput = blendedSteering.CalculateSteering(*pDeltaTime, pBlackboard);
+				pSteeringOutput->AngularVelocity = face.CalculateSteering(*pDeltaTime, pBlackboard).AngularVelocity;
+				if (*pIsFleeing)
+					pSteeringOutput->LinearVelocity = seek.CalculateSteering(*pDeltaTime, pBlackboard).LinearVelocity;
 				pSteeringOutput->AutoOrient = false;
 
 
 				// Run if enough stamina
-				if (pInterface->Agent_GetInfo().Stamina >= 2.f && !isRegenningStamina)
+				if (pInterface->Agent_GetInfo().Stamina >= 6.f && !isRegenningStamina)
 				{
 					pSteeringOutput->RunMode = true;
 					pSteeringOutput->LinearVelocity.Normalize();
