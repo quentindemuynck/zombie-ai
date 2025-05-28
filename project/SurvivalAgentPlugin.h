@@ -66,6 +66,8 @@ private:
 	std::array<bool, 4>* m_pLootHouseMilestones; // Used for searching houses
 	bool* m_pWasBitten;
 	float* m_pBittenTimeAgo;
+	bool* m_pStillRunningAwayFromPurge;
+	Elite::Vector2* m_pEscapePoint;
 
 
 	Elite::Vector2* m_CellSize;

@@ -266,20 +266,20 @@ namespace BT_Actions
 			*pSteeringOutput = blendedSteering.CalculateSteering(*pDeltaTime ,pBlackboard);
 		}
 
-		if (pInterface->Agent_GetInfo().Stamina >= 4.f && !isRegenningStamina)
-		{
-			pSteeringOutput->RunMode = true;
-			pSteeringOutput->LinearVelocity.Normalize();
-			pSteeringOutput->LinearVelocity *= pInterface->Agent_GetInfo().MaxLinearSpeed;
-		}
-		else if (pInterface->Agent_GetInfo().Stamina >= 10.0f)
-		{
-			isRegenningStamina = false; // Reset regen state when stamina is full
-		}
-		else
-		{
-			isRegenningStamina = true;
-		}
+		//if (pInterface->Agent_GetInfo().Stamina >= 2.f && !isRegenningStamina)
+		//{
+		//	pSteeringOutput->RunMode = true;
+		//	pSteeringOutput->LinearVelocity.Normalize();
+		//	pSteeringOutput->LinearVelocity *= pInterface->Agent_GetInfo().MaxLinearSpeed;
+		//}
+		//else if (pInterface->Agent_GetInfo().Stamina >= 10.0f)
+		//{
+		//	isRegenningStamina = false; // Reset regen state when stamina is full
+		//}
+		//else
+		//{
+		//	isRegenningStamina = true;
+		//}
 
 		return Elite::BehaviorState::Success; // Always succes
 	}
@@ -508,8 +508,8 @@ namespace BT_Actions
 	
 	static std::queue<Elite::Vector2> GenerateSearchWaypoints(
 		const HouseInfo& house,
-		float spacing = 19.f,
-		float wallThickness = 5.f)
+		float spacing = 25.f,
+		float wallThickness = 10.f)
 	{
 		std::queue<Elite::Vector2> waypoints;
 		const auto& c = house.Center;
@@ -1145,8 +1145,8 @@ namespace BT_Actions
 				pSteeringOutput->AutoOrient = false;
 
 				pSteeringOutput->AngularVelocity = face.CalculateSteering(*pDeltaTime, pBlackboard).AngularVelocity;
-				if (*pIsFleeing)
-					pSteeringOutput->LinearVelocity = seek.CalculateSteering(*pDeltaTime, pBlackboard).LinearVelocity;
+
+				pSteeringOutput->LinearVelocity = seek.CalculateSteering(*pDeltaTime, pBlackboard).LinearVelocity;
 				pSteeringOutput->AutoOrient = false;
 
 
@@ -1178,80 +1178,76 @@ namespace BT_Actions
 	{
 		IExamInterface* pInterface{ nullptr };
 		SteeringPlugin_Output* pSteeringOutput{ nullptr };
-		std::array<ItemInfo, 5 >* pInventory{ nullptr };
-		bool* pIsFleeing{ nullptr };
 		float* pDeltaTime{ nullptr };
+		bool* pStillRunningAway{ nullptr };
+		Elite::Vector2* pEscapePoint{ nullptr };
 
 		pBlackboard->GetData("Interface", pInterface);
 		pBlackboard->GetData("SteeringOutput", pSteeringOutput);
 		pBlackboard->GetData("DeltaTime", pDeltaTime);
-		pBlackboard->GetData("Inventory", pInventory);
-		pBlackboard->GetData("IsFleeingToHouse", pIsFleeing);
+		pBlackboard->GetData("StillRunningAwayFromPurge", pStillRunningAway);
+		pBlackboard->GetData("EscapePoint", pEscapePoint);
 
 		assert(pInterface && "Interface not set in blackboard");
 		assert(pSteeringOutput && "SteeringOutput not set in blackboard");
 		assert(pDeltaTime && "DeltaTime not set in blackboard");
+		assert(pStillRunningAway && "StillRunningAway not set in blackboard");
+		assert(pEscapePoint && "EscapePoint not set in blackboard");
+
 
 		auto purgeZones = pInterface->GetPurgeZonesInFOV();
 
-		if (purgeZones.empty())
+		if (!*pStillRunningAway)
 		{
-			return Elite::BehaviorState::Failure; // No purge zones in FOV, nothing to escape from
-		}
+			if (purgeZones.empty())
+				return Elite::BehaviorState::Failure;  // no need to run
 
-		constexpr float kExtraSafety = 20.f;
-
-		const auto& agentPos = pInterface->Agent_GetInfo().Position;
-		int  escapeZoneIdx = -1;
-		float maxPenetration = 0.f;
-
-		for (int i = 0; i < (int)purgeZones.size(); ++i)
-		{
-			const auto& zone = purgeZones[i];
-			float distToCenter = Elite::Distance(agentPos, zone.Center);
-			float penetration = zone.Radius - distToCenter;
-			if (penetration > maxPenetration)
+			// Pick the zone you're deepest inside
+			const auto& agentPos = pInterface->Agent_GetInfo().Position;
+			int  bestIdx = -1;
+			float maxPen = 0.f;
+			for (int i = 0; i < (int)purgeZones.size(); ++i)
 			{
-				maxPenetration = penetration;
-				escapeZoneIdx = i;
+				float d = Elite::Distance(agentPos, purgeZones[i].Center);
+				float pen = purgeZones[i].Radius - d;
+				if (pen > maxPen)
+				{
+					maxPen = pen;
+					bestIdx = i;
+				}
 			}
-		}
+			const auto& zone = purgeZones[bestIdx];
 
-		if (escapeZoneIdx >= 0)
-		{
-			const auto& zone = purgeZones[escapeZoneIdx];
-
+			// Compute raw escape point just outside + margin
+			constexpr float kSafety = 40.f;
 			Elite::Vector2 dir = agentPos - zone.Center;
-			if (dir.MagnitudeSquared() < 1e-6f)
-				dir = Elite::Vector2{ 1,0 };
+			if (dir.MagnitudeSquared() < 1e-6f) dir = { 1,0 };
 			dir.Normalize();
-
-			float safeDist = zone.Radius + kExtraSafety;
+			float safeDist = zone.Radius + kSafety;
 			Elite::Vector2 rawTarget = zone.Center + dir * safeDist;
 
-			Elite::Vector2 escapePoint =
-				pInterface->NavMesh_GetClosestPathPoint(rawTarget);
+			// Project to navmesh and store
+			*pEscapePoint = pInterface->NavMesh_GetClosestPathPoint(rawTarget);
+			*pStillRunningAway = true;
+		}
 
+		{
 			Seek seek;
 			TargetData td;
-			td.Position = escapePoint;
+			td.Position = *pEscapePoint;
 			seek.SetTarget(td);
 			*pSteeringOutput = seek.CalculateSteering(*pDeltaTime, pBlackboard);
 
-			const float stamina = pInterface->Agent_GetInfo().Stamina;
-			if (stamina > 1.f && !isRegenningStamina)
-			{
-				pSteeringOutput->RunMode = true;
-			}
-			else if (stamina >= 10.f)
-			{
-				isRegenningStamina = false;
-			}
-			else
-			{
-				isRegenningStamina = true;
-			}
+			// Optionally run if you have stamina
+			float stam = pInterface->Agent_GetInfo().Stamina;
+			if (stam > 1.f) pSteeringOutput->RunMode = true;
 
+			float distSq = DistanceSquared(pInterface->Agent_GetInfo().Position, *pEscapePoint);
+			if (distSq < 3.0f) 
+			{
+				*pStillRunningAway = false;  
+				return Elite::BehaviorState::Success;
+			}
 			return Elite::BehaviorState::Running;
 		}
 	}
@@ -1277,7 +1273,7 @@ namespace BT_Actions
 		assert(dt && "DeltaTime not set in blackboard");
 
 
-		if (iface->Agent_GetInfo().WasBitten)
+		if (iface->Agent_GetInfo().Bitten)
 		{
 			*wasBitten = true; // Set bitten state to true
 			*scanTimer = 0.f; // Reset scan timer
@@ -1290,7 +1286,8 @@ namespace BT_Actions
 			*wasBitten = false; // Reset bitten state
 			return Elite::BehaviorState::Success;
 		}
-		else if (*scanTimer >= 2.0f)
+
+		if (*scanTimer >= 2.0f)
 		{
 			*scanTimer = 0.f; // Reset scan timer
 			*wasBitten = false; // Reset bitten state
@@ -1434,14 +1431,18 @@ namespace BT_Conditions
 	bool IsPurgeZoneInFov(Elite::Blackboard* const pBlackboard)
 	{
 		IExamInterface* pInterface{ nullptr };
+		bool* pStillRunningAwayFromPurge{ nullptr };
+		pBlackboard->GetData("StillRunningAwayFromPurge", pStillRunningAwayFromPurge);
 		pBlackboard->GetData("Interface", pInterface);
+
 		assert(pInterface && "Interface not set in blackboard");
+		assert(pStillRunningAwayFromPurge && "StillRunningAwayFromPurge not set in blackboard");
 		FOVStats fovStats = pInterface->FOV_GetStats();
 		if (fovStats.NumPurgeZones > 0)
 		{
 			return true; // Purge zone is in FOV
 		}
-		return false; // No purge zone in FOV
+		return *pStillRunningAwayFromPurge; // No purge zone in FOV
 	}
 
 	bool WasBitten(Elite::Blackboard* bb)
@@ -1455,7 +1456,7 @@ namespace BT_Conditions
 		assert(pWasBitten && "WasBitten not set in blackboard");
 		assert(iface && "Interface not set in blackboard");
 
-		return iface->Agent_GetInfo().WasBitten || *pWasBitten;
+		return iface->Agent_GetInfo().Bitten || *pWasBitten;
 	}
 
 }

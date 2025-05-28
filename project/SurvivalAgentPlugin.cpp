@@ -28,6 +28,8 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	m_pLootHouseMilestones = new std::array<bool, 4>{ false, false, false, false };
 	m_pWasBitten = new bool(false);
 	m_pBittenTimeAgo = new float(0.f); // Initialize bitten time ago
+	m_pStillRunningAwayFromPurge = new bool(false); // Initialize running away from purge state
+	m_pEscapePoint = new Elite::Vector2(0.f, 0.f); // Initialize purge center
 
 	CreateExplorationGrid();
 	m_pCurrentTarget = new int(0);
@@ -77,7 +79,6 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	auto* fleeSequence = new Elite::BehaviorSequence({
 		new Elite::BehaviorConditional(BT_Conditions::IsAvailableHealthBelowThreshold),
 		new Elite::BehaviorAction(BT_Actions::FleeToNearestHouse),
-		new Elite::BehaviorAction(BT_Actions::Attack)
 		});
 
 	auto* biteScan = new Elite::BehaviorSequence({
@@ -105,8 +106,8 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 		itemUsageSelector,
 		escapePurgeZone,
 		biteScan,
-		fleeSequence,
 		attackSequence,
+		fleeSequence,
 		itemPickupSequence, 
 		houseSearch,
 		scanAndExplore
@@ -161,6 +162,8 @@ void SurvivalAgentPlugin::DllShutdown()
 	SAFE_DELETE(m_pLootHouseMilestones);
 	SAFE_DELETE(m_pWasBitten);
 	SAFE_DELETE(m_pBittenTimeAgo);
+	SAFE_DELETE(m_pStillRunningAwayFromPurge);
+	SAFE_DELETE(m_pEscapePoint);	
 }
 
 //Called only once, during initialization. Only works in DEBUG Mode
@@ -337,6 +340,8 @@ void SurvivalAgentPlugin::CreateBlackboard()
 	m_Blackboard->AddData("LootHouseMilestones", m_pLootHouseMilestones);
 	m_Blackboard->AddData("WasBitten", m_pWasBitten);
 	m_Blackboard->AddData("BittenTimeAgo", m_pBittenTimeAgo);
+	m_Blackboard->AddData("StillRunningAwayFromPurge", m_pStillRunningAwayFromPurge);
+	m_Blackboard->AddData("EscapePoint", m_pEscapePoint);
 }
 
 void SurvivalAgentPlugin::CreateExplorationGrid()
@@ -348,11 +353,11 @@ void SurvivalAgentPlugin::CreateExplorationGrid()
 
 	// World dimensions (full extents)
 	Elite::Vector2 worldSize = worldInfo.Dimensions;
-	worldSize.x /= 1.6f;
-	worldSize.y /= 1.6f; 
+	worldSize.x /= 1.7f;
+	worldSize.y /= 1.7f; 
 
-	constexpr int rows = 18;
-	constexpr int columns = 18;
+	constexpr int rows = 17;
+	constexpr int columns = 17;
 	m_GridSize->x = static_cast<float>(columns);
 	m_GridSize->y = static_cast<float>(rows);
 
@@ -384,6 +389,7 @@ void SurvivalAgentPlugin::CreateExplorationGrid()
 
 	// Compute bottom-left corner of world
 	Elite::Vector2 center = worldInfo.Center;
+	center.x -= 15.0f; 
 	//center.y -= 50.0f; // Adjust center to match the bottom-left corner of the world
 	Elite::Vector2 bottomLeft = center  - (worldSize * 0.5f);
 
