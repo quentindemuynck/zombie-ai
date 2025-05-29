@@ -87,7 +87,8 @@ namespace BT_Actions
 						{
 							for (int dCol = -1; dCol <= 1; ++dCol)
 							{
-								if (dRow == 0 && dCol == 0)
+								// skip self and diagonals: only allow |dRow| + |dCol| == 1
+								if (abs(dRow) + abs(dCol) != 1)
 									continue;
 
 								int nRow = houseCell.row + dRow;
@@ -140,9 +141,9 @@ namespace BT_Actions
 
 		// After each milestone reset visited houses loot states
 		std::array<int, 4>milesetones{
-			10, 
-			14, 
-			18, 
+			7, 
+			12, 
+			16, 
 			20  
 		};
 

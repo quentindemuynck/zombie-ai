@@ -414,7 +414,8 @@ void SurvivalAgentPlugin::CreateExplorationGrid()
 
 	// Compute bottom-left corner of world
 	Elite::Vector2 center = worldInfo.Center;
-	center.x += 10.0f;
+	center.y += 2.0f;
+	center.x -= 15.0f;
 	//center.y -= 50.0f; // Adjust center to match the bottom-left corner of the world
 	Elite::Vector2 bottomLeft = center  - (worldSize * 0.5f);
 
