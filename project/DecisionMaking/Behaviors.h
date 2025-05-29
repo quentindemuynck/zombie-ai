@@ -777,36 +777,77 @@ namespace BT_Actions
 	Elite::BehaviorState ExitHouse(Elite::Blackboard* const pBlackboard)
 	{
 		IExamInterface* pInterface{ nullptr };
-		SteeringPlugin_Output* pSteeringOutput{ nullptr };
-		float* pDeltaTime{ nullptr };
 		HouseInfo* pNearestHouse{ nullptr };
+		std::vector<HouseInfo>* pFoundHouses{ nullptr };
+		std::vector<std::pair<float, HouseInfo>>* pLootedHousesTimers{ nullptr };
+		bool* pIsLooting = nullptr;
 
-
+		// grab everything we need
 		pBlackboard->GetData("Interface", pInterface);
-		pBlackboard->GetData("SteeringOutput", pSteeringOutput);
-		pBlackboard->GetData("DeltaTime", pDeltaTime);
 		pBlackboard->GetData("NearestHouse", pNearestHouse);
+		pBlackboard->GetData("FoundHouses", pFoundHouses);
+		pBlackboard->GetData("LootedHousesTimers", pLootedHousesTimers);
+		pBlackboard->GetData("IsLooting", pIsLooting);
 
 
 		assert(pInterface && "Interface not set in blackboard");
-		assert(pSteeringOutput && "SteeringOutput not set in blackboard");
-		assert(pDeltaTime && "DeltaTime not set in blackboard");
 		assert(pNearestHouse && "NearestHouse not set in blackboard");
+		assert(pFoundHouses && "FoundHouses not set in blackboard");
+		assert(pLootedHousesTimers && "LootedHousesTimers not set in blackboard");
+		assert(pIsLooting, "IsLooting not set on blackboard");
 
-		if (pInterface->Agent_GetInfo().IsInHouse)
+		const auto agentPos = pInterface->Agent_GetInfo().Position;
+		const bool isInside = pInterface->Agent_GetInfo().IsInHouse;
+
+		// 1) If still inside, first detect which house it is (once)
+		if (isInside)
 		{
-			Seek seek;
-			TargetData target;
-			Elite::Vector2 targetPosition = pNearestHouse->Center;
-			targetPosition.x += pNearestHouse->Size.x * 0.5f + 5;
-			target.Position = pInterface->NavMesh_GetClosestPathPoint(targetPosition);
-			seek.SetTarget(target);
-			*pSteeringOutput = seek.CalculateSteering(*pDeltaTime, pBlackboard);
-			return Elite::BehaviorState::Running;
+			if (pNearestHouse->Center == Elite::ZeroVector2)
+			{
+				for (auto& h : *pFoundHouses)
+				{
+					float halfW = h.Size.x * 0.5f;
+					float halfH = h.Size.y * 0.5f;
+					if (agentPos.x >= h.Center.x - halfW && agentPos.x <= h.Center.x + halfW &&
+						agentPos.y >= h.Center.y - halfH && agentPos.y <= h.Center.y + halfH)
+					{
+						// “lock in” this house as the one we’ll exit from
+						pNearestHouse->Center = h.Center;
+						pNearestHouse->Size = h.Size;
+						std::cout << "[ExitHouse] Entered house at ("
+							<< h.Center.x << ", " << h.Center.y << ")\n";
+						break;
+					}
+				}
+			}
+			// keep running until we leave
+			return Elite::BehaviorState::Failure;
 		}
 
-		return Elite::BehaviorState::Success; // Always success, as we are exiting the house
+		// 2) Now that we're out, add to timers (if we had detected one)
+		if (pNearestHouse->Center != Elite::ZeroVector2)
+		{
+			auto it = std::find_if(
+				pLootedHousesTimers->begin(),
+				pLootedHousesTimers->end(),
+				[&](auto& entry) { return entry.second.Center == pNearestHouse->Center; }
+			);
+			if (it == pLootedHousesTimers->end())
+			{
+				pLootedHousesTimers->push_back({ 0.f, *pNearestHouse });
+				std::cout << "[ExitHouse] Exited & added house at ("
+					<< pNearestHouse->Center.x << ", "
+					<< pNearestHouse->Center.y << ") to cooldown\n";
+			}
+			// clear our “target” so we don’t instantly re-enter
+			*pNearestHouse = HouseInfo{};
+			*pIsLooting = false;
+			return Elite::BehaviorState::Success;
+		}
+
+		return Elite::BehaviorState::Failure;
 	}
+
 
 	Elite::BehaviorState Heal(Elite::Blackboard* const pBlackboard)
 	{
@@ -1326,6 +1367,14 @@ namespace BT_Actions
 
 namespace BT_Conditions
 {
+	bool IsInHouse(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		pBlackboard->GetData("Interface", pInterface);
+		assert(pInterface && "Interface not set");
+		return pInterface->Agent_GetInfo().IsInHouse;
+	}
+
 	bool ScanTimerOver(Elite::Blackboard* const pBlackboard)
 	{
 		float* pScanTimer{ nullptr };

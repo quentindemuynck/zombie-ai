@@ -36,6 +36,11 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 
 	CreateBlackboard();
 
+	auto* exitHouseEarly = new Elite::BehaviorSequence({
+	//new Elite::BehaviorConditional(BT_Conditions::IsInHouse),
+	new Elite::BehaviorAction(BT_Actions::ExitHouse)
+		});
+
 	auto* explore = new Elite::BehaviorAction(BT_Actions::Explore);
 	auto* scanSequence = new Elite::BehaviorSequence(
 		{
@@ -109,6 +114,18 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 		new Elite::BehaviorAction(BT_Actions::EscapePurgeZone)
 		});
 
+	auto* searchHouseSeq = new Elite::BehaviorSequence(
+		{
+			new Elite::BehaviorConditional(BT_Conditions::IsInHouse),
+
+			new Elite::BehaviorSelector({
+			new Elite::BehaviorAction(BT_Actions::SearchHouse),
+				new Elite::BehaviorAction(BT_Actions::ExitHouse)
+			})
+			
+		}
+		);
+
 	auto* survival = new Elite::BehaviorSelector({
 		itemUsageSelector,
 		escapePurgeZone,
@@ -117,6 +134,7 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 		fleeSequence,
 		itemPickupSequence, 
 		houseSearch,
+		exitHouseEarly,
 		scanAndExplore
 		});
 
@@ -396,6 +414,7 @@ void SurvivalAgentPlugin::CreateExplorationGrid()
 
 	// Compute bottom-left corner of world
 	Elite::Vector2 center = worldInfo.Center;
+	center.x += 10.0f;
 	//center.y -= 50.0f; // Adjust center to match the bottom-left corner of the world
 	Elite::Vector2 bottomLeft = center  - (worldSize * 0.5f);
 
