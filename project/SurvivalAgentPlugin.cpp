@@ -48,7 +48,14 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 		scanSequence
 		});
 
+
 	auto* houseSearch = new Elite::BehaviorSequence({
+		 new Elite::BehaviorSelector({
+		new Elite::BehaviorConditional(BT_Conditions::IsNotExploringVillage),
+		new Elite::BehaviorConditional(BT_Conditions::NeedWeapon),
+			new Elite::BehaviorConditional(BT_Conditions::IsAvailableHealthBelowThreshold),
+			new Elite::BehaviorConditional(BT_Conditions::IsAvailableEnergyBelowThreshold),
+	}),
 		new Elite::BehaviorAction(BT_Actions::FindNearestHouse),
 		new Elite::BehaviorAction(BT_Actions::MoveToNearestHouse),
 		new Elite::BehaviorAction(BT_Actions::SearchHouse),
@@ -389,7 +396,6 @@ void SurvivalAgentPlugin::CreateExplorationGrid()
 
 	// Compute bottom-left corner of world
 	Elite::Vector2 center = worldInfo.Center;
-	center.x -= 15.0f; 
 	//center.y -= 50.0f; // Adjust center to match the bottom-left corner of the world
 	Elite::Vector2 bottomLeft = center  - (worldSize * 0.5f);
 

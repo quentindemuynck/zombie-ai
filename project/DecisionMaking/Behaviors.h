@@ -140,7 +140,7 @@ namespace BT_Actions
 
 		// After each milestone reset visited houses loot states
 		std::array<int, 4>milesetones{
-			8, 
+			10, 
 			14, 
 			18, 
 			20  
@@ -266,20 +266,20 @@ namespace BT_Actions
 			*pSteeringOutput = blendedSteering.CalculateSteering(*pDeltaTime ,pBlackboard);
 		}
 
-		//if (pInterface->Agent_GetInfo().Stamina >= 2.f && !isRegenningStamina)
-		//{
-		//	pSteeringOutput->RunMode = true;
-		//	pSteeringOutput->LinearVelocity.Normalize();
-		//	pSteeringOutput->LinearVelocity *= pInterface->Agent_GetInfo().MaxLinearSpeed;
-		//}
-		//else if (pInterface->Agent_GetInfo().Stamina >= 10.0f)
-		//{
-		//	isRegenningStamina = false; // Reset regen state when stamina is full
-		//}
-		//else
-		//{
-		//	isRegenningStamina = true;
-		//}
+		if (pInterface->Agent_GetInfo().Stamina >= 2.f && !isRegenningStamina)
+		{
+			pSteeringOutput->RunMode = true;
+			pSteeringOutput->LinearVelocity.Normalize();
+			pSteeringOutput->LinearVelocity *= pInterface->Agent_GetInfo().MaxLinearSpeed;
+		}
+		else if (pInterface->Agent_GetInfo().Stamina >= 10.0f)
+		{
+			isRegenningStamina = false; // Reset regen state when stamina is full
+		}
+		else
+		{
+			isRegenningStamina = true;
+		}
 
 		return Elite::BehaviorState::Success; // Always succes
 	}
@@ -1202,10 +1202,12 @@ namespace BT_Actions
 			if (purgeZones.empty())
 				return Elite::BehaviorState::Failure;  // no need to run
 
+			
+
 			// Pick the zone you're deepest inside
 			const auto& agentPos = pInterface->Agent_GetInfo().Position;
-			int  bestIdx = -1;
-			float maxPen = 0.f;
+			int  bestIdx = 0;
+			float maxPen = FLT_MIN;
 			for (int i = 0; i < (int)purgeZones.size(); ++i)
 			{
 				float d = Elite::Distance(agentPos, purgeZones[i].Center);
@@ -1217,14 +1219,21 @@ namespace BT_Actions
 				}
 			}
 			const auto& zone = purgeZones[bestIdx];
+			float distToCenter = Elite::Distance(agentPos, zone.Center);
+
+			constexpr float kSafety = 20.f;
+
+			if (distToCenter -kSafety -1.0f > zone.Radius)
+			{
+				return Elite::BehaviorState::Failure; // Not inside any purge zone, no need to run
+			}
 
 			// Compute raw escape point just outside + margin
-			constexpr float kSafety = 40.f;
 			Elite::Vector2 dir = agentPos - zone.Center;
-			if (dir.MagnitudeSquared() < 1e-6f) dir = { 1,0 };
 			dir.Normalize();
+
 			float safeDist = zone.Radius + kSafety;
-			Elite::Vector2 rawTarget = zone.Center + dir * safeDist;
+			Elite::Vector2 rawTarget = zone.Center + (dir * safeDist);
 
 			// Project to navmesh and store
 			*pEscapePoint = pInterface->NavMesh_GetClosestPathPoint(rawTarget);
@@ -1238,12 +1247,24 @@ namespace BT_Actions
 			seek.SetTarget(td);
 			*pSteeringOutput = seek.CalculateSteering(*pDeltaTime, pBlackboard);
 
-			// Optionally run if you have stamina
-			float stam = pInterface->Agent_GetInfo().Stamina;
-			if (stam > 1.f) pSteeringOutput->RunMode = true;
+			
+			if (pInterface->Agent_GetInfo().Stamina >= 2.f && !isRegenningStamina)
+			{
+				pSteeringOutput->RunMode = true;
+				pSteeringOutput->LinearVelocity.Normalize();
+				pSteeringOutput->LinearVelocity *= pInterface->Agent_GetInfo().MaxLinearSpeed;
+			}
+			else if (pInterface->Agent_GetInfo().Stamina >= 10.0f)
+			{
+				isRegenningStamina = false; // Reset regen state when stamina is full
+			}
+			else
+			{
+				isRegenningStamina = true;
+			}
 
 			float distSq = DistanceSquared(pInterface->Agent_GetInfo().Position, *pEscapePoint);
-			if (distSq < 3.0f) 
+			if (distSq < 5.0f) 
 			{
 				*pStillRunningAway = false;  
 				return Elite::BehaviorState::Success;
@@ -1335,7 +1356,7 @@ namespace BT_Conditions
 		ItemInfo itemInfo;
 		if (pInterface->Inventory_GetItem(tmp,itemInfo ))
 		{
-			if (float(itemInfo.Value) < (10.f - pInterface->Agent_GetInfo().Health))
+			if (float(itemInfo.Value) +0.01 <= (10.f - pInterface->Agent_GetInfo().Health))
 			{
 				return true; // Health is below the lowest health item
 			}
@@ -1361,7 +1382,7 @@ namespace BT_Conditions
 		ItemInfo itemInfo;
 		if (pInterface->Inventory_GetItem(tmp, itemInfo))
 		{
-			if (float(itemInfo.Value) < (10.f - pInterface->Agent_GetInfo().Energy))
+			if (float(itemInfo.Value) +0.01f <= (10.f - pInterface->Agent_GetInfo().Energy))
 			{
 				return true; // Health is below the lowest health item
 			}
@@ -1402,6 +1423,36 @@ namespace BT_Conditions
 				ItemInfo itemInfo;
 				pInterface->Inventory_GetItem(i, itemInfo);
 				if (itemInfo.Type == eItemType::MEDKIT)
+				{
+					availableHealth += itemInfo.Value;
+				}
+			}
+		}
+		bool returnValue = (availableHealth < threshold);
+		if (returnValue)
+		{
+			std::cout << "Available health is below threshold: " << availableHealth << std::endl;
+		}
+		return returnValue; // Returns true if available health is below the threshold
+	}
+
+	bool IsAvailableEnergyBelowThreshold(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		std::array<ItemInfo, 5>* pInventory{ nullptr };
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("Inventory", pInventory);
+		assert(pInterface && "Interface not set in blackboard");
+		assert(pInventory && "Inventory not set in blackboard");
+		UINT tmp;
+		float availableHealth = pInterface->Agent_GetInfo().Energy;
+		for (UINT i = 0; i < pInterface->Inventory_GetCapacity(); ++i)
+		{
+			if (pInventory->at(i).ItemHash != 0)
+			{
+				ItemInfo itemInfo;
+				pInterface->Inventory_GetItem(i, itemInfo);
+				if (itemInfo.Type == eItemType::FOOD)
 				{
 					availableHealth += itemInfo.Value;
 				}
@@ -1457,6 +1508,54 @@ namespace BT_Conditions
 		assert(iface && "Interface not set in blackboard");
 
 		return iface->Agent_GetInfo().Bitten || *pWasBitten;
+	}
+
+	bool IsExploringVillage(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		std::vector<GridNode>* gridNodes;
+		std::vector<HouseInfo>* pFoundHouses{ nullptr };
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("GridNodes", gridNodes);
+		pBlackboard->GetData("FoundHouses", pFoundHouses);
+
+		assert(pInterface && "Interface not set in blackboard");
+		assert(gridNodes && "GridNodes not set in blackboard");
+		assert(pFoundHouses && "FoundHouses not set in blackboard");
+
+		if (pFoundHouses->size() >= 20)
+		{
+			return false;
+		}
+
+		for (const auto& node : *gridNodes)
+		{
+			if (!node.visited && node.isNextToHouse)
+			{
+				return true; // If any house node is found, we are exploring the village
+			}
+		}
+
+		return false; // No house nodes found, not exploring the village
+	}
+
+	bool IsNotExploringVillage(Elite::Blackboard* const pBlackboard)
+	{
+		return !IsExploringVillage(pBlackboard); // Negate the result of IsExploringVillage
+	}
+
+	bool NeedWeapon(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface{ nullptr };
+		std::array<ItemInfo, 5>* pInventory{ nullptr };
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("Inventory", pInventory);
+		assert(pInterface && "Interface not set in blackboard");
+		assert(pInventory && "Inventory not set in blackboard");
+
+		UINT tmp;
+		return (!InventoryHasItem(tmp, eItemType::PISTOL, pInterface, pBlackboard) && !InventoryHasItem(tmp, eItemType::SHOTGUN, pInterface, pBlackboard)); // No weapon found
 	}
 
 }

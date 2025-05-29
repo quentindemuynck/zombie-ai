@@ -1,9 +1,10 @@
-
+﻿
 #include <map>
 
 #include "IExamInterface.h"
 #include "../inc/EliteAi/EliteData/EBlackboard.h"
 #include "../project/ExplorationHelper.h"
+#undef min
 
 void InventoryRemoveItem(int slot, std::array<ItemInfo, 5>* pInventory)
 {
@@ -23,6 +24,9 @@ bool ShouldPickUp(const ItemInfo& newItem, IExamInterface* pInterface, std::arra
 
 	if (newItem.Type == eItemType::GARBAGE)
 		return false;
+
+	if (newItem.Type == eItemType::FOOD || newItem.Type == eItemType::MEDKIT)
+		return true; // Always pick up food and medkits
 
 	const UINT cap = pInterface->Inventory_GetCapacity();
 
@@ -77,88 +81,163 @@ void HandleDropOrUse(IExamInterface* pInterface, UINT slot, eItemType type, std:
 	}
 }
 
+//Helper function to select which item in the inventory to consume
+bool IsLessWaste(int candVal, int otherVal, int current, int maximum) {
+	int useCand = std::min(candVal, maximum - current);
+	int useOther = std::min(otherVal, maximum - current);
+	int wasteCand = candVal - useCand;
+	int wasteOther = otherVal - useOther;
+	return wasteCand <= wasteOther;
+}
+
 //Helper function to cerrectly pickup items
-void SmartPickup(const ItemInfo& newItem, IExamInterface* pInterface, std::array<ItemInfo, 5>* ownInv)
+void SmartPickup(const ItemInfo& newItem,
+	IExamInterface* pInterface,
+	std::array<ItemInfo, 5>* ownInv)
 {
 	const UINT cap = pInterface->Inventory_GetCapacity();
+	auto agent = pInterface->Agent_GetInfo();
 
-	// If there is a free slot always take it (Why not)
-	for (UINT i = 0; i < cap; ++i)
-	{
-		ItemInfo tmp = ItemInfo{};
-		if (tmp.ItemHash == ownInv->at(i).ItemHash)  // slot i is empty
-		{
+	// 1) Free slot?  Always take it.
+	for (UINT i = 0; i < cap; ++i) {
+		if (ownInv->at(i).ItemHash == ItemInfo{}.ItemHash) {
 			pInterface->Inventory_AddItem(i, newItem);
-			ownInv->at(i) = newItem; // Add the item to the inventory
-			std::cout << "Added item: " << newItem.ItemHash << " to slot: " << i << std::endl;
+			ownInv->at(i) = newItem;
+			return;
+		}
+	}
+	// inventory is full from here on
+
+	// 2) Full + new item is a GUN → swap your worst-ammo copy of that type
+	if (newItem.Type == eItemType::PISTOL || newItem.Type == eItemType::SHOTGUN) {
+		int  worstSlot = -1;
+		int  lowestAmmo = INT_MAX;
+		for (UINT i = 0; i < cap; ++i) {
+			auto& it = ownInv->at(i);
+			if (it.Type == newItem.Type && it.Value < lowestAmmo) {
+				lowestAmmo = it.Value;
+				worstSlot = i;
+			}
+		}
+		if (worstSlot >= 0) {
+			HandleDropOrUse(pInterface, worstSlot, newItem.Type, ownInv);
+			pInterface->Inventory_AddItem(worstSlot, newItem);
+			ownInv->at(worstSlot) = newItem;
+			return;
+		}
+		// else no existing gun of that type -> fall through
+	}
+
+	// 3) Full + new item is a CONSUMABLE?
+	if (newItem.Type == eItemType::MEDKIT || newItem.Type == eItemType::FOOD) {
+		// 3a) Drop worst duplicate gun if you have >1 of any type
+		struct SlotInfo { UINT slot; ItemInfo info; };
+		std::vector<SlotInfo> duplicates;
+		std::map<eItemType, std::vector<SlotInfo>> gunGroups;
+
+		for (UINT i = 0; i < cap; ++i) {
+			auto& it = ownInv->at(i);
+			if (it.Type == eItemType::PISTOL || it.Type == eItemType::SHOTGUN)
+				gunGroups[it.Type].push_back({ i, it });
+		}
+		for (auto it = gunGroups.begin(); it != gunGroups.end(); ++it) {
+			eItemType type = it->first;
+			auto& vec = it->second;
+			if (vec.size() > 1) {
+				duplicates.insert(
+					duplicates.end(),
+					vec.begin(),
+					vec.end()
+				);
+			}
+		}
+
+
+		if (!duplicates.empty()) {
+			auto worstIt = std::min_element(
+				duplicates.begin(), duplicates.end(),
+				[](auto& a, auto& b) { return a.info.Value < b.info.Value; });
+			UINT slot = worstIt->slot;
+			HandleDropOrUse(pInterface, slot, worstIt->info.Type, ownInv);
+			pInterface->Inventory_AddItem(slot, newItem);
+			ownInv->at(slot) = newItem;
+			return;
+		}
+
+		// 3b) Otherwise drop the EXISTING consumable with the LEAST waste
+		int  dropSlot = -1;
+		ItemInfo dropInfo{};
+		for (UINT i = 0; i < cap; ++i) {
+			auto& it = ownInv->at(i);
+			if (it.Type == eItemType::MEDKIT || it.Type == eItemType::FOOD) {
+				int current = (it.Type == eItemType::MEDKIT
+					? agent.Health
+					: agent.Energy);
+				int maximum = (it.Type == eItemType::MEDKIT
+					? 10.0f
+					: 10.f);
+				if (dropSlot < 0 ||
+					IsLessWaste(it.Value, dropInfo.Value, current, maximum))
+				{
+					dropSlot = i;
+					dropInfo = it;
+				}
+			}
+		}
+		if (dropSlot >= 0) {
+			HandleDropOrUse(pInterface, dropSlot, dropInfo.Type, ownInv);
+			pInterface->Inventory_AddItem(dropSlot, newItem);
+			ownInv->at(dropSlot) = newItem;
 			return;
 		}
 	}
 
-	//Inventory is full, we need to evict something
-	struct SlotInfo { UINT slot; ItemInfo info; }; // Makes life easier for me ugh
-
-	std::vector<SlotInfo> allSlots;
-	allSlots.reserve(cap);
-
-	for (UINT i = 0; i < cap; ++i)
+	// 4) Replace worst of same type if new ≥ worst
 	{
-		ItemInfo tmp = ownInv->at(i);
-		allSlots.push_back({ i, tmp });
+		struct SlotInfo { UINT slot; ItemInfo info; };
+		std::vector<SlotInfo> sameType;
+		for (UINT i = 0; i < cap; ++i) {
+			if (ownInv->at(i).Type == newItem.Type)
+				sameType.push_back({ i, ownInv->at(i) });
+		}
+		if (!sameType.empty()) {
+			auto worstIt = std::min_element(
+				sameType.begin(), sameType.end(),
+				[](auto& a, auto& b) { return a.info.Value < b.info.Value; });
+			if (newItem.Value >= worstIt->info.Value) {
+				HandleDropOrUse(pInterface, worstIt->slot, newItem.Type, ownInv);
+				pInterface->Inventory_AddItem(worstIt->slot, newItem);
+				ownInv->at(worstIt->slot) = newItem;
+			}
+			return;
+		}
 	}
 
-	// Look if there are items of the same type to replace
-	std::vector<SlotInfo> sameType;
-	for (auto& s : allSlots)
-		if (s.info.Type == newItem.Type)
-			sameType.push_back(s);
-
-	if (!sameType.empty())
+	// 5) Final fallback: evict worst item from your largest‐group
 	{
-		// lambda function to find the lowest value
-		auto worstIt = std::min_element(
-			sameType.begin(), sameType.end(),
+		struct SlotInfo { UINT slot; ItemInfo info; };
+		std::vector<SlotInfo> allSlots;
+		for (UINT i = 0; i < cap; ++i)
+			allSlots.push_back({ i, ownInv->at(i) });
+
+		std::map<eItemType, std::vector<SlotInfo>> groups;
+		for (auto& s : allSlots)
+			groups[s.info.Type].push_back(s);
+
+		auto bigIt = std::max_element(
+			groups.begin(), groups.end(),
+			[](auto& a, auto& b) { return a.second.size() < b.second.size(); });
+		auto& victims = bigIt->second;
+		auto victimIt = std::min_element(
+			victims.begin(), victims.end(),
 			[](auto& a, auto& b) { return a.info.Value < b.info.Value; });
 
-		UINT victimSlot = worstIt->slot;
-		int  victimValue = worstIt->info.Value;
-		eItemType victimType = worstIt->info.Type;
-
-		//Is the new item better than the worst of the same type?
-		if (newItem.Value >= victimValue)
-		{
-			HandleDropOrUse(pInterface, victimSlot, victimType, ownInv);
-			pInterface->Inventory_AddItem(victimSlot, newItem);
-			ownInv->at(victimSlot) = newItem; // Add the item to the inventory
-		}
-		return;
+		HandleDropOrUse(pInterface, victimIt->slot, victimIt->info.Type, ownInv);
+		pInterface->Inventory_AddItem(victimIt->slot, newItem);
+		ownInv->at(victimIt->slot) = newItem;
 	}
-
-	// Get rid of the most used item
-
-	std::map<eItemType, std::vector<SlotInfo>> groups;
-	for (auto& s : allSlots)
-		groups[s.info.Type].push_back(s);
-
-	//Lambda that goes over the most common inv item
-	auto bigIt = std::max_element(
-		groups.begin(), groups.end(),
-		[](auto& a, auto& b) { return a.second.size() < b.second.size(); });
-
-	auto& victims = bigIt->second;
-
-	auto victimIt = std::min_element(
-		victims.begin(), victims.end(),
-		[](auto& a, auto& b) { return a.info.Value < b.info.Value; });
-
-	UINT victimSlot = victimIt->slot;
-	eItemType victimType = victimIt->info.Type;
-
-
-	HandleDropOrUse(pInterface, victimSlot, victimType, ownInv);
-	pInterface->Inventory_AddItem(victimSlot, newItem);
-	ownInv->at(victimSlot) = newItem; // Add the item to the inventory
 }
+
 
 // Also returns the slot of the lowest value
 bool InventoryHasItem(UINT& slot, eItemType type, IExamInterface* pInterface, Elite::Blackboard* const pBlackboard)
@@ -207,35 +286,55 @@ bool GetNodeAtPosition(const Elite::Vector2& pos, const std::vector<GridNode>* p
 	return false; // No node found at the given position
 }
 
-#include <limits>
-
-bool GetClosestUnvisitedNode(const Elite::Vector2& fromPos, const std::vector<GridNode>* pGridNodes, GridNode& output, int& targetIdx)
+bool GetClosestUnvisitedNode(const Elite::Vector2& fromPos
+	, const std::vector<GridNode>* pGridNodes
+	, GridNode& output
+	, int& targetIdx)
 {
-	float bestDist2 = FLT_MAX;
-	GridNode best;
-	bool toReturn = false;
-	targetIdx = -1; // Initialize target index to -1
-	int idx = 0; // Initialize index for the closest node
-	for (auto& node : *pGridNodes)
+	std::unordered_map<uint64_t, int> coordToIndex;
+	coordToIndex.reserve(pGridNodes->size());
+	for (int i = 0; i < (int)pGridNodes->size(); ++i)
 	{
+		const auto& n = (*pGridNodes)[i];
+		coordToIndex[EncodeCoords(n.row, n.column)] = i;
+	}
+
+	bool foundAny = false;
+	int  bestBad = INT_MAX;
+	float bestDist2 = FLT_MAX;
+	GridNode bestNode;
+	int bestIdx = -1;
+
+	for (int i = 0; i < (int)pGridNodes->size(); ++i)
+	{
+		const auto& node = (*pGridNodes)[i];
 		if (node.visited) continue;
 
 		float dx = node.center.x - fromPos.x;
 		float dy = node.center.y - fromPos.y;
 		float d2 = dx * dx + dy * dy;
 
-		if (d2 < bestDist2)
+		int bad = CountBadNeighbors(node, *pGridNodes, coordToIndex);
+
+		
+		if (bad < bestBad || (bad == bestBad && d2 < bestDist2))
 		{
+			bestBad = bad;
 			bestDist2 = d2;
-			best = node;
-			targetIdx = idx; // Update the target index to the closest unvisited node
-			toReturn = true; // Found at least one unvisited node
+			bestNode = node;
+			bestIdx = i;
+			foundAny = true;
 		}
-		++idx; // Increment index for the next node
 	}
-	output = best; // Set the output to the closest unvisited node found
-	return toReturn; // nullptr if all nodes are visited
+
+	if (foundAny)
+	{
+		output = bestNode;
+		targetIdx = bestIdx;
+	}
+	return foundAny;
 }
+
 
 bool SelectBestFitWeapon(
 	UINT& invSlotOutput,
@@ -246,7 +345,7 @@ bool SelectBestFitWeapon(
 	if (usableItemsAtIdx.empty())
 		return false;
 
-	// only one weapon in inventory ? take it
+	// only one weapon in inventory → take it
 	if (usableItemsAtIdx.size() == 1)
 	{
 		invSlotOutput = usableItemsAtIdx[0].first;
