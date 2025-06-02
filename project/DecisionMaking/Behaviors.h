@@ -1268,7 +1268,6 @@ namespace BT_Actions
 		bool* pIsFleeing{ nullptr };
 
 		float* pDeltaTime{ nullptr };
-		float* pEvadeRadius{ nullptr };
 
 
 		pBlackboard->GetData("Interface", pInterface);
@@ -1276,8 +1275,6 @@ namespace BT_Actions
 		pBlackboard->GetData("DeltaTime", pDeltaTime);
 		pBlackboard->GetData("Inventory", pInventory);
 		pBlackboard->GetData("IsFleeingToHouse", pIsFleeing);
-		pBlackboard->GetData("EvadeRadius", pEvadeRadius);
-
 
 
 
@@ -1286,25 +1283,22 @@ namespace BT_Actions
 		assert(pDeltaTime && "DeltaTime not set in blackboard");
 		assert(pInventory && "Inventory not set in blackboard");
 		assert(pIsFleeing && "IsFleeing not set in blackboard");
-		assert(pEvadeRadius && "Evaderadius nopt set in bb");
 
-		*pEvadeRadius = 0.0f;
 		if (!(pInterface->FOV_GetStats().NumEnemies > 0))
 			return Elite::BehaviorState::Failure; // Attack behavior is not implemented yet
 
-		// Get al weapons 
 		std::vector<std::pair<int, ItemInfo>> usableItemsAtIdx;
 		for (UINT i = 0; i < pInterface->Inventory_GetCapacity(); ++i)
 		{
 			if (pInventory->at(i).ItemHash != 0)
 			{
 				ItemInfo itemInfo = pInventory->at(i);
-				
+
 				if (itemInfo.Type == eItemType::SHOTGUN || itemInfo.Type == eItemType::PISTOL)
 				{
 					if (pInterface->FOV_GetStats().NumEnemies > 0)
 					{
-						usableItemsAtIdx.push_back({ i, itemInfo});
+						usableItemsAtIdx.push_back({ i, itemInfo });
 					}
 				}
 			}
@@ -1321,7 +1315,7 @@ namespace BT_Actions
 			auto& enemies = pInterface->GetEnemiesInFOV();
 			if (!enemies.empty() && pInterface->Inventory_GetItem(idxToUse, itemToUse))
 			{
-				
+
 				Elite::Vector2   aimPos{};
 				Elite::Vector2   aimVel{};
 				if (itemToUse.Type == eItemType::SHOTGUN)
@@ -1361,12 +1355,12 @@ namespace BT_Actions
 				float maxAngleDiff = Elite::ToRadians(5.0f);
 				if (itemToUse.Type == eItemType::PISTOL)
 				{
-					minRange = 0.0f; maxRange = pInterface->Agent_GetInfo().FOV_Range *0.75;
+					minRange = 0.0f; maxRange = pInterface->Agent_GetInfo().FOV_Range * 0.75;
 				}
 				else  // shotgun
 				{
-					minRange = 0.0f; maxRange = pInterface->Agent_GetInfo().FOV_Range * 0.50f;
-					maxAngleDiff = Elite::ToRadians(15.0f); // wider angle for shotgun
+					minRange = 0.0f; maxRange = pInterface->Agent_GetInfo().FOV_Range * 0.25f;
+					maxAngleDiff = Elite::ToRadians(20.0f); // wider angle for shotgun
 				}
 
 				//  Compute distance & facing
@@ -1375,7 +1369,7 @@ namespace BT_Actions
 				float dist = toAim.Magnitude();
 				Elite::Vector2  dir = toAim.GetNormalized();
 
-			
+
 				float angleToTarget = std::atan2f(dir.y, dir.x);
 				// Wrap the delta into 
 				float delta = angleToTarget - agentInfo.Orientation;
@@ -1392,64 +1386,21 @@ namespace BT_Actions
 				}
 
 
-				std::vector<WeightedBehavior> weightedBehaviours;
-				std::vector<ISteeringBehavior*> allBehaviorsToDelete;
-				std::vector<PrioritySteering*> allPrioritiesToDelete;
-
-				for (auto enemy : enemies)
-				{
-					// 1) allocate behaviors
-					Evade* evade = new Evade();
-					Pursuit* pursuit = new Pursuit();
-
-					// Remember to delete these later:
-					allBehaviorsToDelete.push_back(evade);
-					allBehaviorsToDelete.push_back(pursuit);
-
-					TargetData td{};
-					td.Position = enemy.Location;
-					td.LinearVelocity = enemy.LinearVelocity;
-
-					evade->SetTarget(td);
-					evade->SetEvadeRadius(maxRange * 0.9f);
-					pursuit->SetTarget(td);
-
-					std::vector<ISteeringBehavior*> behaviours;
-					behaviours.push_back(evade);
-					behaviours.push_back(pursuit);
-
-					PrioritySteering* pPriority = new PrioritySteering(behaviours);
-					allPrioritiesToDelete.push_back(pPriority);
-
-					WeightedBehavior weightedBehaviour(pPriority, 1.0f);
-					weightedBehaviours.push_back(weightedBehaviour);
-				}
-
-				*pEvadeRadius = maxRange * 0.9;
-
-
+				Seek seek;
 				TargetData td{};
 				td.Position = aimPos - dir * maxRange * 0.90;
-				td.Position = aimPos;
-				td.LinearVelocity = aimVel;
-				BlendedSteering blendedStreeing = BlendedSteering(weightedBehaviours);
+				seek.SetTarget(td);
 
 				Face face;
-		
+				td.Position = aimPos;
+				td.LinearVelocity = aimVel;
 				face.SetTarget(td);
 				pSteeringOutput->AutoOrient = false;
 
 				pSteeringOutput->AngularVelocity = face.CalculateSteering(*pDeltaTime, pBlackboard).AngularVelocity;
 
-				pSteeringOutput->LinearVelocity = blendedStreeing.CalculateSteering(*pDeltaTime, pBlackboard).LinearVelocity;
+				pSteeringOutput->LinearVelocity = seek.CalculateSteering(*pDeltaTime, pBlackboard).LinearVelocity;
 				pSteeringOutput->AutoOrient = false;
-
-
-				for (PrioritySteering* p : allPrioritiesToDelete)
-					SAFE_DELETE(p);
-
-				for (ISteeringBehavior* b : allBehaviorsToDelete)
-					SAFE_DELETE(b);
 
 
 				// Run if enough stamina
@@ -1473,6 +1424,7 @@ namespace BT_Actions
 		}
 
 		return Elite::BehaviorState::Failure;
+
 	}
 
 	Elite::BehaviorState EscapePurgeZone(Elite::Blackboard* pBlackboard)

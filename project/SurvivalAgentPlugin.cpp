@@ -75,14 +75,14 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 		new Elite::BehaviorAction(BT_Actions::Heal)
 		});
 
-	auto* foodSequence = new Elite::BehaviorSequence({
+	auto* EnergizeSequence = new Elite::BehaviorSequence({
 		new Elite::BehaviorConditional(BT_Conditions::EnergyBelowLowestEnergyItem),
 		new Elite::BehaviorAction(BT_Actions::Eat)
 		});
 
 	auto* itemUsageSelector = new Elite::BehaviorSelector({
 		healSequence,
-		foodSequence,
+		EnergizeSequence,
 		});
 
 	auto* emptySlotPickupSequence = new Elite::BehaviorSequence
@@ -267,7 +267,7 @@ void SurvivalAgentPlugin::InitGameDebugParams(GameDebugParams& params)
 	params.AutoGrabClosestItem = true; //A call to Item_Grab(...) returns the closest item that can be grabbed. (EntityInfo argument is ignored)
 	params.StartingDifficultyStage = 1;
 	params.InfiniteStamina = false;
-	params.SpawnDebugPistol = true;
+	params.SpawnDebugPistol = false;
 	params.SpawnDebugShotgun = false;
 	params.SpawnPurgeZonesOnMiddleClick = true;
 	params.PrintDebugMessages = true;
