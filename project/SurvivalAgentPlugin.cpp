@@ -30,6 +30,8 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	m_pBittenTimeAgo = new float(0.f); // Initialize bitten time ago
 	m_pStillRunningAwayFromPurge = new bool(false); // Initialize running away from purge state
 	m_pEscapePoint = new Elite::Vector2(0.f, 0.f); // Initialize purge center
+	m_pEvadeRadius = new float(0.0f);
+	m_pGrabbedItem = new ItemInfo{};
 
 	CreateExplorationGrid();
 	m_pCurrentTarget = new int(0);
@@ -83,9 +85,69 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 		foodSequence,
 		});
 
+	auto* emptySlotPickupSequence = new Elite::BehaviorSequence
+	(
+		{
+			new Elite::BehaviorConditional(BT_Conditions::HasEmptySlot),
+			new Elite::BehaviorAction(BT_Actions::AddItemToEmptySlot)
+		}
+		);
+
+	auto* placeGunAtDuplicateOppositeGun = new Elite::BehaviorSequence
+	(
+		{
+			new Elite::BehaviorConditional(BT_Conditions::OppositeGunTypeHasMoreThenOne),
+			new Elite::BehaviorAction(BT_Actions::SwitchGuns)
+		}
+	);
+
+	auto* slotSelectorForGun = new Elite::BehaviorSelector({
+			new Elite::BehaviorAction(BT_Actions::PickupBetterGunOfSameType),
+			placeGunAtDuplicateOppositeGun,
+			new Elite::BehaviorAction(BT_Actions::PickupAndUseLowestValueConsumable)
+		});
+
+	auto* gunPickupSequence = new Elite::BehaviorSequence(
+		{
+			new Elite::BehaviorConditional(BT_Conditions::GrabbedItemIsGun),
+			slotSelectorForGun
+		}
+		);
+
+	auto* shouldRemoveGunSelector =
+		new Elite::BehaviorSelector(
+			{
+				new Elite::BehaviorConditional(BT_Conditions::HasDuplicateGun),
+				new Elite::BehaviorConditional(BT_Conditions::MoreThenMaxGuns)
+			}
+		);
+
+	auto* removeGunForItem =
+		new Elite::BehaviorSequence(
+			{
+				shouldRemoveGunSelector,
+				new Elite::BehaviorAction(BT_Actions::PickupAndDiscardDuplicateGun)
+			}
+		);
+
+	auto* consumableSlotSelector = new Elite::BehaviorSelector({
+			removeGunForItem,
+			new Elite::BehaviorAction(BT_Actions::PickupAndUseLowestValueConsumable)
+		});
+
+
+	auto* itemPickupSelector = new Elite::BehaviorSelector({
+		emptySlotPickupSequence,
+		gunPickupSequence,
+		consumableSlotSelector
+		});
+	
+
+
 	auto* itemPickupSequence = new Elite::BehaviorSequence({
 		new Elite::BehaviorAction(BT_Actions::FindItems),
-		new Elite::BehaviorAction(BT_Actions::PickupItems)
+		new Elite::BehaviorAction(BT_Actions::GoToItem),
+		itemPickupSelector
 		});
 
 	auto* fleeSequence = new Elite::BehaviorSequence({
@@ -129,9 +191,9 @@ void SurvivalAgentPlugin::Initialize(IBaseInterface* pInterface, PluginInfo& inf
 	auto* survival = new Elite::BehaviorSelector({
 		itemUsageSelector,
 		escapePurgeZone,
-		biteScan,
 		attackSequence,
 		fleeSequence,
+		biteScan,
 		itemPickupSequence, 
 		houseSearch,
 		exitHouseEarly,
@@ -188,7 +250,9 @@ void SurvivalAgentPlugin::DllShutdown()
 	SAFE_DELETE(m_pWasBitten);
 	SAFE_DELETE(m_pBittenTimeAgo);
 	SAFE_DELETE(m_pStillRunningAwayFromPurge);
-	SAFE_DELETE(m_pEscapePoint);	
+	SAFE_DELETE(m_pEscapePoint);
+	SAFE_DELETE(m_pEvadeRadius);
+	SAFE_DELETE(m_pGrabbedItem);
 }
 
 //Called only once, during initialization. Only works in DEBUG Mode
@@ -204,7 +268,7 @@ void SurvivalAgentPlugin::InitGameDebugParams(GameDebugParams& params)
 	params.StartingDifficultyStage = 1;
 	params.InfiniteStamina = false;
 	params.SpawnDebugPistol = true;
-	params.SpawnDebugShotgun = true;
+	params.SpawnDebugShotgun = false;
 	params.SpawnPurgeZonesOnMiddleClick = true;
 	params.PrintDebugMessages = true;
 	params.ShowDebugItemNames = true;
@@ -340,6 +404,8 @@ void SurvivalAgentPlugin::Render(float dt) const
 			color,
 			0.5f);
 	}
+
+	m_pInterface->Draw_Circle(m_pInterface->Agent_GetInfo().Position, *m_pEvadeRadius, { 0.0,1.0,1.0 });
 }
 
 void SurvivalAgentPlugin::CreateBlackboard()
@@ -367,6 +433,8 @@ void SurvivalAgentPlugin::CreateBlackboard()
 	m_Blackboard->AddData("BittenTimeAgo", m_pBittenTimeAgo);
 	m_Blackboard->AddData("StillRunningAwayFromPurge", m_pStillRunningAwayFromPurge);
 	m_Blackboard->AddData("EscapePoint", m_pEscapePoint);
+	m_Blackboard->AddData("EvadeRadius", m_pEvadeRadius);
+	m_Blackboard->AddData("GrabbedItem", m_pGrabbedItem);
 }
 
 void SurvivalAgentPlugin::CreateExplorationGrid()

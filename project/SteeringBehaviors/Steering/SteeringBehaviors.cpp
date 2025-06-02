@@ -136,11 +136,11 @@ SteeringPlugin_Output Evade::CalculateSteering(float deltaT, Elite::Blackboard* 
 	// I dont think this is necessary, but it was in the original code
 	// The behaviour tree should take care of this
 
-	//if (distance > m_EvadeRadius)
-	//{
-	//	steering.IsValid = false;
-	//	return steering;
-	//}
+	if (distance > m_EvadeRadius)
+	{
+		m_IsValid = false;
+		return steering;
+	}
 
 	Elite::Vector2 relativeVelocity = m_Target.LinearVelocity - interface->Agent_GetInfo().LinearVelocity;
 	float relativeSpeed = relativeVelocity.Magnitude();

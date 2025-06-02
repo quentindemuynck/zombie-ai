@@ -44,8 +44,8 @@ SteeringPlugin_Output PrioritySteering::CalculateSteering(float deltaT, Elite::B
 	{
 		steering = pBehavior->CalculateSteering(deltaT, blackboard);
 
-		//if (steering.IsValid)
-		//	break;
+		if (pBehavior->IsValid())
+			break;
 	}
 
 	//If non of the behavior return a valid output, last behavior is returned

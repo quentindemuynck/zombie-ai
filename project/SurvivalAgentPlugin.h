@@ -68,7 +68,8 @@ private:
 	float* m_pBittenTimeAgo;
 	bool* m_pStillRunningAwayFromPurge;
 	Elite::Vector2* m_pEscapePoint;
-
+	float* m_pEvadeRadius;
+	ItemInfo* m_pGrabbedItem;
 
 	Elite::Vector2* m_CellSize;
 	Elite::Vector2* m_GridSize;

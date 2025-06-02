@@ -281,7 +281,7 @@ namespace BT_Actions
 		{
 			isRegenningStamina = true;
 		}
-
+		
 		return Elite::BehaviorState::Success; // Always succes
 	}
 
@@ -699,7 +699,7 @@ namespace BT_Actions
 			: Elite::BehaviorState::Success;
 	}
 
-	Elite::BehaviorState PickupItems(Elite::Blackboard* pBlackboard)
+	Elite::BehaviorState GoToItem(Elite::Blackboard* pBlackboard)
 	{
 		// pull in what we need
 		IExamInterface* pInterface = nullptr;
@@ -707,19 +707,24 @@ namespace BT_Actions
 		float* pDeltaTime = nullptr;
 		std::vector<ItemInfo>* pFoundItems = nullptr;
 		std::array<ItemInfo, 5>* pInventory = nullptr;
+		ItemInfo* pGrabbedItem = nullptr;
 
 		pBlackboard->GetData("Interface", pInterface);
 		pBlackboard->GetData("SteeringOutput", pSteeringOutput);
 		pBlackboard->GetData("DeltaTime", pDeltaTime);
 		pBlackboard->GetData("ItemsInFoundHouse", pFoundItems);
 		pBlackboard->GetData("Inventory", pInventory);
+		pBlackboard->GetData("GrabbedItem", pGrabbedItem);
+
 
 		assert(pInterface && "Interface missing");
 		assert(pSteeringOutput && "SteeringOutput missing");
 		assert(pDeltaTime && "DeltaTime missing");
 		assert(pFoundItems && "FoundItems missing");
 		assert(pInventory && "Inventory missing");
+		assert(pGrabbedItem && "Grabbed item missing from bb");
 
+		*pGrabbedItem = ItemInfo{};
 		// if no items queued, we fail
 		if (pFoundItems->empty())
 			return Elite::BehaviorState::Failure;
@@ -747,10 +752,14 @@ namespace BT_Actions
 			if (!ShouldPickUp(targetItem, pInterface, pInventory))
 			{
 				pInterface->DestroyItem(targetItem);
+				pFoundItems->erase(pFoundItems->begin() + bestIdx);
+				return Elite::BehaviorState::Failure;
 			}
 			else if (pInterface->GrabNearestItem(grabbed))
 			{
-				SmartPickup(grabbed, pInterface, pInventory);
+				*pGrabbedItem = grabbed;
+				pFoundItems->erase(pFoundItems->begin() + bestIdx);
+				return  Elite::BehaviorState::Success;
 			}
 			else
 			{
@@ -758,9 +767,6 @@ namespace BT_Actions
 				return Elite::BehaviorState::Failure; // Failed to grab item
 			}
 
-			// remove from list
-			pFoundItems->erase(pFoundItems->begin() + bestIdx);
-			return Elite::BehaviorState::Success;
 		}
 
 		// steer toward it
@@ -773,7 +779,212 @@ namespace BT_Actions
 
 	}
 
+	Elite::BehaviorState AddItemToEmptySlot(Elite::Blackboard* pBlackboard)
+	{
+		// pull in what we need
+		IExamInterface* pInterface = nullptr;
+		std::array<ItemInfo, 5>* pInventory = nullptr;
+		ItemInfo* pGrabbedItem = nullptr;
 
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("Inventory", pInventory);
+		pBlackboard->GetData("GrabbedItem", pGrabbedItem);
+
+
+		assert(pInterface && "Interface missing");
+		assert(pInventory && "Inventory missing");
+		assert(pGrabbedItem && "Grabbed item missing from bb");
+
+		for (UINT i = 0; i < 5; ++i) {
+			if (pInventory->at(i).ItemHash == ItemInfo{}.ItemHash) {
+				pInterface->Inventory_AddItem(i, *pGrabbedItem);
+				pInventory->at(i) = *pGrabbedItem;
+				*pGrabbedItem = ItemInfo{};
+				return Elite::BehaviorState::Success;
+			}
+		}
+
+		return Elite::BehaviorState::Failure;
+	}
+
+
+	Elite::BehaviorState PickupBetterGunOfSameType(Elite::Blackboard* pBlackboard)
+	{
+		// pull in what we need
+		IExamInterface* pInterface = nullptr;
+		std::array<ItemInfo, 5>* pInventory = nullptr;
+		ItemInfo* pGrabbedItem = nullptr;
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("Inventory", pInventory);
+		pBlackboard->GetData("GrabbedItem", pGrabbedItem);
+
+
+		assert(pInterface && "Interface missing");
+		assert(pInventory && "Inventory missing");
+		assert(pGrabbedItem && "Grabbed item missing from bb");
+
+		int  worstSlot = -1;
+		int  lowestAmmo = INT_MAX;
+		for (UINT i = 0; i < 5; ++i) {
+			auto& it = pInventory->at(i);
+			// remove same gun of lowest ammo
+			if (it.Type == pGrabbedItem->Type && it.Value < lowestAmmo) {
+				lowestAmmo = it.Value;
+				worstSlot = i;
+			}
+		}
+		if (worstSlot >= 0) {
+			HandleDropOrUse(pInterface, worstSlot, pGrabbedItem->Type, pInventory);
+			pInterface->Inventory_AddItem(worstSlot, *pGrabbedItem);
+			pInventory->at(worstSlot) = *pGrabbedItem;
+			return Elite::BehaviorState::Success;
+		}
+
+		return Elite::BehaviorState::Failure;
+	}
+
+	Elite::BehaviorState SwitchGuns(Elite::Blackboard* pBlackboard)
+	{
+		// pull in what we need
+		IExamInterface* pInterface = nullptr;
+		std::array<ItemInfo, 5>* pInventory = nullptr;
+		ItemInfo* pGrabbedItem = nullptr;
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("Inventory", pInventory);
+		pBlackboard->GetData("GrabbedItem", pGrabbedItem);
+
+
+		assert(pInterface && "Interface missing");
+		assert(pInventory && "Inventory missing");
+		assert(pGrabbedItem && "Grabbed item missing from bb");
+
+
+		eItemType oppositeType{ eItemType::PISTOL };
+		if (oppositeType == pGrabbedItem->Type)
+		{
+			oppositeType = eItemType::SHOTGUN;
+		}
+		int worstOppositeIndex{-1};
+		int worstAmmoAmount{ INT_MAX };
+		for (UINT i = 0; i < 5; ++i) {
+			if (pInventory->at(i).Type == oppositeType && pInventory->at(i).Value < worstAmmoAmount)
+			{
+				worstAmmoAmount = pInventory->at(i).Value;
+				worstOppositeIndex = i;
+			}
+		}
+		if (worstOppositeIndex > -1)
+		{
+			HandleDropOrUse(pInterface, worstAmmoAmount, pGrabbedItem->Type, pInventory);
+			pInterface->Inventory_AddItem(worstAmmoAmount, *pGrabbedItem);
+			pInventory->at(worstAmmoAmount) = *pGrabbedItem;
+			return Elite::BehaviorState::Success;
+		}
+
+		return Elite::BehaviorState::Failure;
+	}
+
+
+	Elite::BehaviorState PickupAndUseLowestValueConsumable(Elite::Blackboard* pBlackboard)
+	{
+		// pull in what we need
+		IExamInterface* pInterface = nullptr;
+		std::array<ItemInfo, 5>* pInventory = nullptr;
+		ItemInfo* pGrabbedItem = nullptr;
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("Inventory", pInventory);
+		pBlackboard->GetData("GrabbedItem", pGrabbedItem);
+
+
+		assert(pInterface && "Interface missing");
+		assert(pInventory && "Inventory missing");
+		assert(pGrabbedItem && "Grabbed item missing from bb");
+
+
+		int  dropSlot = -1;
+		ItemInfo dropInfo{};
+		for (UINT i = 0; i < 5; ++i) {
+			auto& it = pInventory->at(i);
+			if (it.Type == eItemType::MEDKIT || it.Type == eItemType::FOOD) {
+				int current = (it.Type == eItemType::MEDKIT
+					? pInterface->Agent_GetInfo().Health
+					: pInterface->Agent_GetInfo().Energy);
+				int maximum = (it.Type == eItemType::MEDKIT
+					? 10.0f
+					: 10.f);
+				if (dropSlot < 0 ||
+					IsLessWaste(it.Value, dropInfo.Value, current, maximum))
+				{
+					dropSlot = i;
+					dropInfo = it;
+				}
+			}
+		}
+		if (dropSlot >= 0) {
+			HandleDropOrUse(pInterface, dropSlot, dropInfo.Type, pInventory);
+			pInterface->Inventory_AddItem(dropSlot, *pGrabbedItem);
+			pInventory->at(dropSlot) = *pGrabbedItem;
+			return Elite::BehaviorState::Success;
+		}
+	}
+
+	Elite::BehaviorState PickupAndDiscardDuplicateGun(Elite::Blackboard* pBlackboard)
+	{
+		// pull in what we need
+		IExamInterface* pInterface = nullptr;
+		std::array<ItemInfo, 5>* pInventory = nullptr;
+		ItemInfo* pGrabbedItem = nullptr;
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("Inventory", pInventory);
+		pBlackboard->GetData("GrabbedItem", pGrabbedItem);
+
+
+		assert(pInterface && "Interface missing");
+		assert(pInventory && "Inventory missing");
+		assert(pGrabbedItem && "Grabbed item missing from bb");
+
+		struct SlotInfo { UINT slot; ItemInfo info; };
+		std::vector<SlotInfo> duplicates;
+		std::map<eItemType, std::vector<SlotInfo>> gunGroups;
+
+		for (UINT i = 0; i < 5; ++i) {
+			auto& it = pInventory->at(i);
+			if (it.Type == eItemType::PISTOL || it.Type == eItemType::SHOTGUN)
+				gunGroups[it.Type].push_back({ i, it });
+		}
+		for (auto it = gunGroups.begin(); it != gunGroups.end(); ++it) {
+			eItemType type = it->first;
+			auto& vec = it->second;
+			if (vec.size() > 1) {
+				duplicates.insert(
+					duplicates.end(),
+					vec.begin(),
+					vec.end()
+				);
+			}
+		}
+
+
+		if (!duplicates.empty()) {
+			auto worstIt = std::min_element(
+				duplicates.begin(), duplicates.end(),
+				[](auto& a, auto& b) { return a.info.Value < b.info.Value; });
+			UINT slot = worstIt->slot;
+			HandleDropOrUse(pInterface, slot, worstIt->info.Type, pInventory);
+			pInterface->Inventory_AddItem(slot, *pGrabbedItem);
+			pInventory->at(slot) = *pGrabbedItem;
+			return Elite::BehaviorState::Success;
+		}
+
+		return  Elite::BehaviorState::Failure;
+	}
+
+	
+	
 
 	Elite::BehaviorState ExitHouse(Elite::Blackboard* const pBlackboard)
 	{
@@ -1057,6 +1268,7 @@ namespace BT_Actions
 		bool* pIsFleeing{ nullptr };
 
 		float* pDeltaTime{ nullptr };
+		float* pEvadeRadius{ nullptr };
 
 
 		pBlackboard->GetData("Interface", pInterface);
@@ -1064,6 +1276,8 @@ namespace BT_Actions
 		pBlackboard->GetData("DeltaTime", pDeltaTime);
 		pBlackboard->GetData("Inventory", pInventory);
 		pBlackboard->GetData("IsFleeingToHouse", pIsFleeing);
+		pBlackboard->GetData("EvadeRadius", pEvadeRadius);
+
 
 
 
@@ -1072,10 +1286,13 @@ namespace BT_Actions
 		assert(pDeltaTime && "DeltaTime not set in blackboard");
 		assert(pInventory && "Inventory not set in blackboard");
 		assert(pIsFleeing && "IsFleeing not set in blackboard");
+		assert(pEvadeRadius && "Evaderadius nopt set in bb");
 
+		*pEvadeRadius = 0.0f;
 		if (!(pInterface->FOV_GetStats().NumEnemies > 0))
 			return Elite::BehaviorState::Failure; // Attack behavior is not implemented yet
 
+		// Get al weapons 
 		std::vector<std::pair<int, ItemInfo>> usableItemsAtIdx;
 		for (UINT i = 0; i < pInterface->Inventory_GetCapacity(); ++i)
 		{
@@ -1148,8 +1365,8 @@ namespace BT_Actions
 				}
 				else  // shotgun
 				{
-					minRange = 0.0f; maxRange = pInterface->Agent_GetInfo().FOV_Range * 0.25f;
-					maxAngleDiff = Elite::ToRadians(20.0f); // wider angle for shotgun
+					minRange = 0.0f; maxRange = pInterface->Agent_GetInfo().FOV_Range * 0.50f;
+					maxAngleDiff = Elite::ToRadians(15.0f); // wider angle for shotgun
 				}
 
 				//  Compute distance & facing
@@ -1175,21 +1392,64 @@ namespace BT_Actions
 				}
 
 
-				Seek seek;
+				std::vector<WeightedBehavior> weightedBehaviours;
+				std::vector<ISteeringBehavior*> allBehaviorsToDelete;
+				std::vector<PrioritySteering*> allPrioritiesToDelete;
+
+				for (auto enemy : enemies)
+				{
+					// 1) allocate behaviors
+					Evade* evade = new Evade();
+					Pursuit* pursuit = new Pursuit();
+
+					// Remember to delete these later:
+					allBehaviorsToDelete.push_back(evade);
+					allBehaviorsToDelete.push_back(pursuit);
+
+					TargetData td{};
+					td.Position = enemy.Location;
+					td.LinearVelocity = enemy.LinearVelocity;
+
+					evade->SetTarget(td);
+					evade->SetEvadeRadius(maxRange * 0.9f);
+					pursuit->SetTarget(td);
+
+					std::vector<ISteeringBehavior*> behaviours;
+					behaviours.push_back(evade);
+					behaviours.push_back(pursuit);
+
+					PrioritySteering* pPriority = new PrioritySteering(behaviours);
+					allPrioritiesToDelete.push_back(pPriority);
+
+					WeightedBehavior weightedBehaviour(pPriority, 1.0f);
+					weightedBehaviours.push_back(weightedBehaviour);
+				}
+
+				*pEvadeRadius = maxRange * 0.9;
+
+
 				TargetData td{};
 				td.Position = aimPos - dir * maxRange * 0.90;
-				seek.SetTarget(td);
-
-				Face face;
 				td.Position = aimPos;
 				td.LinearVelocity = aimVel;
+				BlendedSteering blendedStreeing = BlendedSteering(weightedBehaviours);
+
+				Face face;
+		
 				face.SetTarget(td);
 				pSteeringOutput->AutoOrient = false;
 
 				pSteeringOutput->AngularVelocity = face.CalculateSteering(*pDeltaTime, pBlackboard).AngularVelocity;
 
-				pSteeringOutput->LinearVelocity = seek.CalculateSteering(*pDeltaTime, pBlackboard).LinearVelocity;
+				pSteeringOutput->LinearVelocity = blendedStreeing.CalculateSteering(*pDeltaTime, pBlackboard).LinearVelocity;
 				pSteeringOutput->AutoOrient = false;
+
+
+				for (PrioritySteering* p : allPrioritiesToDelete)
+					SAFE_DELETE(p);
+
+				for (ISteeringBehavior* b : allBehaviorsToDelete)
+					SAFE_DELETE(b);
 
 
 				// Run if enough stamina
@@ -1213,7 +1473,6 @@ namespace BT_Actions
 		}
 
 		return Elite::BehaviorState::Failure;
-
 	}
 
 	Elite::BehaviorState EscapePurgeZone(Elite::Blackboard* pBlackboard)
@@ -1608,6 +1867,125 @@ namespace BT_Conditions
 		return (!InventoryHasItem(tmp, eItemType::PISTOL, pInterface, pBlackboard) && !InventoryHasItem(tmp, eItemType::SHOTGUN, pInterface, pBlackboard)); // No weapon found
 	}
 
+	bool MoreThenMaxGuns(Elite::Blackboard* const pBlackboard)
+	{
+		const int MAX_GUNS = 2;
+		// pull in what we need
+		IExamInterface* pInterface = nullptr;
+		std::array<ItemInfo, 5>* pInventory = nullptr;
+		ItemInfo* pGrabbedItem = nullptr;
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("Inventory", pInventory);
+		pBlackboard->GetData("GrabbedItem", pGrabbedItem);
+
+
+		assert(pInterface && "Interface missing");
+		assert(pInventory && "Inventory missing");
+		assert(pGrabbedItem && "Grabbed item missing from bb");
+		int amountOfGuns{};
+		for (UINT i = 0; i < 5; ++i) {
+			if (pInventory->at(i).Type == eItemType::PISTOL
+				|| pInventory->at(i).Type == eItemType::SHOTGUN) 
+			{
+				amountOfGuns++;
+			}
+		}
+
+		return amountOfGuns > MAX_GUNS;
+
+	}
+
+	bool GrabbedItemIsGun(Elite::Blackboard* const pBlackboard)
+	{
+		// pull in what we need
+		ItemInfo* pGrabbedItem = nullptr;
+		pBlackboard->GetData("GrabbedItem", pGrabbedItem);
+		assert(pGrabbedItem && "Grabbed item missing from bb");
+
+		return pGrabbedItem->Type == eItemType::PISTOL || pGrabbedItem->Type == eItemType::SHOTGUN;
+	}
+
+	bool OppositeGunTypeHasMoreThenOne(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface = nullptr;
+		std::array<ItemInfo, 5>* pInventory = nullptr;
+		ItemInfo* pGrabbedItem = nullptr;
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("Inventory", pInventory);
+		pBlackboard->GetData("GrabbedItem", pGrabbedItem);
+
+
+		assert(pInterface && "Interface missing");
+		assert(pInventory && "Inventory missing");
+		assert(pGrabbedItem && "Grabbed item missing from bb");
+
+
+		eItemType oppositeType{ eItemType::PISTOL };
+		if (oppositeType == pGrabbedItem->Type)
+		{
+			oppositeType = eItemType::SHOTGUN;
+		}
+		int amountOfOpposite{};
+		for (UINT i = 0; i < 5; ++i) {
+			if (pInventory->at(i).Type == oppositeType)
+			{
+				amountOfOpposite++;
+			}
+		}
+		return amountOfOpposite > 1;
+
+	}
+
+	bool HasEmptySlot(Elite::Blackboard* const pBlackboard)
+	{
+		IExamInterface* pInterface = nullptr;
+		std::array<ItemInfo, 5>* pInventory = nullptr;
+		ItemInfo* pGrabbedItem = nullptr;
+
+		pBlackboard->GetData("Interface", pInterface);
+		pBlackboard->GetData("Inventory", pInventory);
+		pBlackboard->GetData("GrabbedItem", pGrabbedItem);
+
+
+		assert(pInterface && "Interface missing");
+		assert(pInventory && "Inventory missing");
+		assert(pGrabbedItem && "Grabbed item missing from bb");
+
+		for (UINT i = 0; i < 5; ++i) {
+			if (pInventory->at(i).ItemHash == ItemInfo{}.ItemHash) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	bool HasDuplicateGun(Elite::Blackboard* const pBlackboard)
+	{
+		std::array<ItemInfo, 5>* pInventory = nullptr;
+
+		pBlackboard->GetData("Inventory", pInventory);
+
+		assert(pInventory && "Inventory missing");
+
+
+		int amountOfPistols{};
+		int amountOfShotguns{};
+		for (UINT i = 0; i < 5; ++i) {
+			if (pInventory->at(i).Type == eItemType::PISTOL) 
+			{
+				amountOfPistols++;
+			}
+			else if (pInventory->at(i).Type == eItemType::SHOTGUN)
+			{
+				amountOfShotguns++;
+			}
+		}
+
+		return amountOfPistols > 1 || amountOfShotguns > 1;
+	}
 }
 
 #endif

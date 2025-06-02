@@ -33,8 +33,14 @@ public:
 	T* As()
 	{ return static_cast<T*>(this); }
 
+	bool IsValid()
+	{
+		return m_IsValid;
+	}
+
 protected:
 	TargetData m_Target;
+	bool m_IsValid = true;
 };
 #pragma endregion
 
